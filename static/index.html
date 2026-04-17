@@ -21,7 +21,13 @@
     }
     header h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
     header h1 span { color: var(--muted); font-weight: 400; }
-    .controls { display: flex; gap: 0.5rem; align-items: center; }
+    .controls { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+    .controls input[type="search"] {
+      font: inherit; font-size: 0.8125rem; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); border-radius: 6px;
+      padding: 0.4rem 0.75rem; min-width: 10rem; max-width: 18rem;
+    }
+    .controls input[type="search"]::placeholder { color: var(--muted); }
     button, select {
       font: inherit; font-size: 0.8125rem; border: 1px solid var(--border);
       background: var(--surface); color: var(--text); border-radius: 6px;
@@ -83,6 +89,7 @@
   <header>
     <h1>Kernel Tracker <span>MM / CXL</span></h1>
     <div class="controls">
+      <input type="search" id="searchQ" placeholder="Search title / author…" autocomplete="off">
       <select id="filterSub">
         <option value="">All Subsystems</option>
         <option value="mm">mm</option>
@@ -118,10 +125,14 @@ const $filterSub = document.getElementById('filterSub');
 const $filterSrc = document.getElementById('filterSrc');
 const $refreshBtn = document.getElementById('refreshBtn');
 
+const $searchQ = document.getElementById('searchQ');
+
 function qs() {
   const p = new URLSearchParams();
   if ($filterSub.value) p.set('subsystem', $filterSub.value);
   if ($filterSrc.value) p.set('source', $filterSrc.value);
+  const sq = $searchQ.value.trim();
+  if (sq) p.set('q', sq);
   p.set('limit', PAGE_SIZE);
   p.set('offset', currentOffset);
   return p.toString();
@@ -224,7 +235,14 @@ function escHtml(s) {
   return d.innerHTML;
 }
 
+let searchTimer;
+function onSearchInput() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { currentOffset = 0; loadActivities(); }, 280);
+}
 $filterSub.onchange = $filterSrc.onchange = () => { currentOffset = 0; loadActivities(); };
+$searchQ.addEventListener('input', onSearchInput);
+$searchQ.addEventListener('search', () => { currentOffset = 0; loadActivities(); });
 $refreshBtn.onclick = doRefresh;
 
 loadActivities();

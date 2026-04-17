@@ -6,7 +6,7 @@
 |---|---|
 | 源码行数 | **~737** / 2000（约 37%）|
 | 测试行数 | （随迭代增长）|
-| 测试用例 | **70 passed** |
+| 测试用例 | **81 passed** |
 | Git commit | （见 `git log`）|
 | 运行状态 | ✅ 可本地部署，lore 数据稳定抓取 |
 
@@ -26,6 +26,13 @@
 
 - `src/config.py`：`TRACKER_DB_PATH`、`REFRESH_INTERVAL_MINUTES`
 - `app.py` / `routes.py` 共用同一套路径与间隔；新增 `tests/test_config.py`
+
+### 功能扩展 — FTS 搜索、kernel 多镜像、通知、Docker &nbsp;`b54548c`
+
+- `store/db.py`：独立 FTS5 表 + 触发器；`GET /api/activities?q=`；首页搜索框
+- `fetcher/git.py`：`git://` 与 edge kernel HTTPS 镜像
+- `api/notify.py`：`NOTIFY_WEBHOOK_URL`、可选 SMTP；`refresh` 管道在入库后触发
+- `Dockerfile`、`docker-compose.yml`、`scripts/warmup.sh`；文档与测试同步
 
 ## 迭代历史
 
@@ -102,7 +109,7 @@
 
 | 要求 | 当前 | 状态 |
 |---|---|---|
-| 代码 ≤ 2K 行（测试除外）| 942 行 | ✅ 47% |
+| 代码 ≤ 2K 行（测试除外）| ~990 行 | ✅ |
 | 函数 ≤ 50 行 | 最长 ~40 行 | ✅ |
 | 每个函数和模块需测试 | 70 个测试覆盖含 `config` 等模块 | ✅ |
 | 每次迭代通过用例并提交 | 每次变更跑通 `pytest` | ✅ |
@@ -110,11 +117,11 @@
 
 ## 已知限制 / 后续工作
 
-- [ ] kernel.org git clone 在某些网络环境下偶发 TLS reset（Anubis 对 git 路径偶尔也会介入），目前回退到 GitHub 镜像仍可能失败。考虑加入 `git://` 协议（端口 9418）或纯 HTTP mirror。
-- [ ] 前端仅支持基本筛选，暂无全文搜索；可接 SQLite FTS5。
-- [x] 定时任务间隔与 DB 路径：`REFRESH_INTERVAL_MINUTES`、`TRACKER_DB_PATH`（见 `src/config.py`、README）。
-- [ ] 目前缓存 `.cache/` 首次克隆仍然比较慢，可考虑提供一个预热脚本或 docker image。
-- [ ] 推送通知（邮件 / Webhook）尚未实现。
+- [x] kernel 多镜像：`git.py` 中 HTTPS / GitHub / `git://` / edge kernel mirror 顺序尝试。
+- [x] 全文搜索：SQLite FTS5（`activities_fts` + 触发器），API `q=` 与首页搜索框。
+- [x] 定时任务间隔与 DB 路径：`REFRESH_INTERVAL_MINUTES`、`TRACKER_DB_PATH`。
+- [x] Docker（`Dockerfile` + `docker-compose.yml`）与 `scripts/warmup.sh` 预热缓存。
+- [x] 推送：`NOTIFY_WEBHOOK_URL` 与可选 SMTP（`src/api/notify.py`）。
 
 ## 如何继续开发
 

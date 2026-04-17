@@ -92,10 +92,11 @@ graph TD
 | Fetcher | `fetcher/git.py` | clone/fetch torvalds/linux（多镜像 fallback）→ `git log --all -- {path}` → 返回 `sha\|author\|title\|iso_date` 行 |
 | Parser  | `parser/feed.py` | 邮件 dict → `Activity`（RFC2822 日期转 ISO8601，URL 用 Message-ID）|
 | Parser  | `parser/commit.py` | log 行 → `Activity`（URL 用 kernel.org cgit）|
-| Store   | `store/db.py` | `Activity` dataclass + SQLite CRUD（去重、过滤、分页、统计）|
+| Store   | `store/db.py` | `Activity` + SQLite CRUD、FTS5 全文检索（`activities_fts`） |
 | API     | `api/routes.py` | FastAPI 路由：`/api/activities`、`/api/stats`、`/api/refresh` |
 | API     | `api/refresh.py` | 编排 fetch → parse → insert，两个源独立，单源失败不影响另一源 |
-| Config  | `config.py` | `TRACKER_DB_PATH`、`REFRESH_INTERVAL_MINUTES` 等环境变量 |
+| Config  | `config.py` | `TRACKER_DB_PATH`、刷新间隔、可选 Webhook/SMTP 等 |
+| Notify  | `api/notify.py` | 刷新后对新条目发 Webhook / 邮件（可选） |
 | App     | `app.py` | Lifespan 管理 + APScheduler（启动即刷一次，之后按配置间隔）|
 | Web     | `static/index.html` | 单页原生 HTML/CSS/JS，无框架 |
 

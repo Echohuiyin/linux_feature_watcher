@@ -72,6 +72,18 @@ class TestListActivities:
         resp = app_client.get("/api/activities?subsystem=invalid")
         assert resp.status_code == 422
 
+    def test_search_q(self, app_client):
+        resp = app_client.get("/api/activities?q=patch")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] >= 1
+        assert any("patch" in (a.get("title") or "").lower() for a in data["items"])
+
+    def test_search_empty_tokens(self, app_client):
+        resp = app_client.get("/api/activities?q=+++")
+        assert resp.status_code == 200
+        assert resp.json()["total"] == 0
+
 
 class TestStats:
     def test_returns_stats(self, app_client):

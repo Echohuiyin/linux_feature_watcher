@@ -4,7 +4,7 @@ import os
 import pytest
 from unittest.mock import patch
 from src.fetcher.git import (
-    fetch_kernel_log, fetch_all_kernel_logs, SUBSYSTEM_PATHS,
+    fetch_kernel_log, fetch_all_kernel_logs, SUBSYSTEM_PATHS, KERNEL_MIRRORS,
 )
 
 SAMPLE_LOG = (
@@ -68,3 +68,9 @@ class TestFetchAllKernelLogs:
             results = await fetch_all_kernel_logs(str(tmp_path / "cache"))
         assert results["mm"] == []
         assert len(results["cxl"]) == 2
+
+
+def test_kernel_mirrors_fallback_chain():
+    assert len(KERNEL_MIRRORS) >= 4
+    assert any(m.startswith("git://") for m in KERNEL_MIRRORS)
+    assert any("github.com" in m for m in KERNEL_MIRRORS)

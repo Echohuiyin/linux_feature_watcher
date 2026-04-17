@@ -27,3 +27,23 @@ TRACKER_DB_PATH = _path_env("TRACKER_DB_PATH", "tracker.db")
 
 # APScheduler interval for automatic data refresh.
 REFRESH_INTERVAL_MINUTES = _int_env("REFRESH_INTERVAL_MINUTES", 30, 1)
+
+
+def _str_opt(name: str, default: str = "") -> str:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    s = raw.strip()
+    return s
+
+
+# Optional: POST JSON payload after refresh when new rows were inserted.
+NOTIFY_WEBHOOK_URL = _str_opt("NOTIFY_WEBHOOK_URL")
+
+# Optional SMTP (set host + NOTIFY_MAIL_TO to enable).
+NOTIFY_SMTP_HOST = _str_opt("NOTIFY_SMTP_HOST")
+NOTIFY_SMTP_PORT = _int_env("NOTIFY_SMTP_PORT", 587, 1)
+NOTIFY_SMTP_USER = _str_opt("NOTIFY_SMTP_USER")
+NOTIFY_SMTP_PASSWORD = _str_opt("NOTIFY_SMTP_PASSWORD")
+NOTIFY_MAIL_FROM = _str_opt("NOTIFY_MAIL_FROM")
+NOTIFY_MAIL_TO = _str_opt("NOTIFY_MAIL_TO")

@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 KERNEL_MIRRORS = [
     "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
     "https://github.com/torvalds/linux.git",
+    "git://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
+    "https://mirrors.edge.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
 ]
 
 SUBSYSTEM_PATHS = {

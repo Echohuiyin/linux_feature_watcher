@@ -29,9 +29,9 @@ class TestRefreshLore:
 
         with patch("src.api.refresh.fetch_all_lore_messages",
                     AsyncMock(return_value={"mm": SAMPLE_LORE_MSGS})):
-            count = await _refresh_lore(conn)
+            added = await _refresh_lore(conn)
 
-        assert count == 1
+        assert len(added) == 1
         assert count_activities(conn) == 1
         conn.close()
 
@@ -45,9 +45,9 @@ class TestRefreshKernel:
 
         with patch("src.api.refresh.fetch_all_kernel_logs",
                     AsyncMock(return_value={"mm": SAMPLE_KERNEL_LINES})):
-            count = await _refresh_kernel(conn)
+            added = await _refresh_kernel(conn)
 
-        assert count == 1
+        assert len(added) == 1
         assert count_activities(conn) == 1
         conn.close()
 

@@ -5,6 +5,7 @@ import pytest
 from src.store.db import (
     Activity, connect, init_db, insert_activity,
     insert_many, query_activities, count_activities, get_stats,
+    search_activities, count_search_activities, fts_match_expression,
 )
 
 
@@ -69,7 +70,8 @@ class TestInsertMany:
             _make_activity(unique_id="a2"),
             _make_activity(unique_id="a3"),
         ]
-        assert insert_many(db, activities) == 3
+        n, _ = insert_many(db, activities)
+        assert n == 3
 
     def test_skips_duplicates(self, db):
         activities = [
@@ -77,7 +79,8 @@ class TestInsertMany:
             _make_activity(unique_id="a1"),
             _make_activity(unique_id="a2"),
         ]
-        assert insert_many(db, activities) == 2
+        n, _ = insert_many(db, activities)
+        assert n == 2
 
 
 class TestQueryActivities:
@@ -158,3 +161,40 @@ class TestGetStats:
     def test_empty_stats(self, db):
         stats = get_stats(db)
         assert stats["total"] == 0
+
+
+class TestFtsSearch:
+    def test_fts_match_expression(self):
+        assert fts_match_expression("hello world") == '"hello" AND "world"'
+        assert fts_match_expression('say "hi"') is not None
+        assert fts_match_expression("   ") is None
+
+    def test_search_finds_title(self, db):
+        insert_many(db, [
+            _make_activity(unique_id="a1", title="unique elephant patch"),
+            _make_activity(unique_id="a2", title="other work"),
+        ])
+        q = fts_match_expression("elephant")
+        assert q is not None
+        results = search_activities(db, q)
+        assert len(results) == 1
+        assert "elephant" in results[0].title
+
+    def test_search_respects_subsystem(self, db):
+        insert_many(db, [
+            _make_activity(unique_id="a1", title="mm shared keyword", subsystem="mm"),
+            _make_activity(unique_id="a2", title="cxl shared keyword", subsystem="cxl"),
+        ])
+        q = fts_match_expression("shared")
+        assert q is not None
+        mm_only = search_activities(db, q, subsystem="mm")
+        assert len(mm_only) == 1
+        assert mm_only[0].subsystem == "mm"
+
+    def test_count_search(self, db):
+        insert_many(db, [
+            _make_activity(unique_id="a1", title="alpha beta"),
+            _make_activity(unique_id="a2", title="alpha gamma"),
+        ])
+        q = fts_match_expression("alpha")
+        assert count_search_activities(db, q) == 2
