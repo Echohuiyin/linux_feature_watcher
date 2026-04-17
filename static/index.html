@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kernel Tracker - MM / CXL</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0f1117; --surface: #1a1d27; --border: #2a2d3a;
+      --text: #e1e4ed; --muted: #8b8fa3; --accent: #6c8cff;
+      --mm: #58c4a7; --cxl: #e4845e; --lore: #b48eda; --git: #6c8cff;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border); padding: 1.25rem 2rem;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
+    header h1 span { color: var(--muted); font-weight: 400; }
+    .controls { display: flex; gap: 0.5rem; align-items: center; }
+    button, select {
+      font: inherit; font-size: 0.8125rem; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); border-radius: 6px;
+      padding: 0.4rem 0.75rem; cursor: pointer; transition: border-color 0.15s;
+    }
+    button:hover, select:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.primary:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .dashboard { display: grid; grid-template-columns: 1fr 280px; gap: 1.5rem; padding: 1.5rem 2rem; }
+    @media (max-width: 900px) { .dashboard { grid-template-columns: 1fr; } }
+
+    .stats-panel { display: flex; flex-direction: column; gap: 1rem; }
+    .stat-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.25rem;
+    }
+    .stat-card h3 { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; margin-bottom: 0.375rem; }
+    .stat-card .value { font-size: 1.75rem; font-weight: 700; }
+    .stat-row { display: flex; gap: 0.75rem; margin-top: 0.5rem; }
+    .stat-tag {
+      font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 4px;
+      font-weight: 500;
+    }
+    .tag-mm { background: rgba(88,196,167,0.15); color: var(--mm); }
+    .tag-cxl { background: rgba(228,132,94,0.15); color: var(--cxl); }
+    .tag-lore { background: rgba(180,142,218,0.15); color: var(--lore); }
+    .tag-git { background: rgba(108,140,255,0.15); color: var(--git); }
+
+    .feed { display: flex; flex-direction: column; gap: 0; }
+    .feed-item {
+      padding: 1rem 1.25rem; border-bottom: 1px solid var(--border);
+      transition: background 0.1s;
+    }
+    .feed-item:hover { background: var(--surface); }
+    .feed-item .meta {
+      display: flex; align-items: center; gap: 0.5rem;
+      font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem;
+    }
+    .feed-item .title {
+      font-size: 0.9375rem; font-weight: 500;
+    }
+    .feed-item .title a { color: var(--text); text-decoration: none; }
+    .feed-item .title a:hover { color: var(--accent); text-decoration: underline; }
+    .feed-item .summary {
+      font-size: 0.8125rem; color: var(--muted); margin-top: 0.25rem;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+    }
+
+    .pagination { display: flex; justify-content: center; gap: 0.5rem; padding: 1.25rem; }
+    .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.6s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .empty { text-align: center; color: var(--muted); padding: 3rem 1rem; }
+    .status { font-size: 0.75rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kernel Tracker <span>MM / CXL</span></h1>
+    <div class="controls">
+      <select id="filterSub">
+        <option value="">All Subsystems</option>
+        <option value="mm">mm</option>
+        <option value="cxl">cxl</option>
+      </select>
+      <select id="filterSrc">
+        <option value="">All Sources</option>
+        <option value="lore">lore</option>
+        <option value="git">git</option>
+      </select>
+      <button class="primary" id="refreshBtn">Refresh</button>
+      <span class="status" id="status"></span>
+    </div>
+  </header>
+
+  <div class="dashboard">
+    <div>
+      <div class="feed" id="feed"></div>
+      <div class="pagination" id="pagination"></div>
+    </div>
+    <div class="stats-panel" id="statsPanel"></div>
+  </div>
+
+<script>
+const PAGE_SIZE = 30;
+let currentOffset = 0;
+
+const $feed = document.getElementById('feed');
+const $pagination = document.getElementById('pagination');
+const $stats = document.getElementById('statsPanel');
+const $status = document.getElementById('status');
+const $filterSub = document.getElementById('filterSub');
+const $filterSrc = document.getElementById('filterSrc');
+const $refreshBtn = document.getElementById('refreshBtn');
+
+function qs() {
+  const p = new URLSearchParams();
+  if ($filterSub.value) p.set('subsystem', $filterSub.value);
+  if ($filterSrc.value) p.set('source', $filterSrc.value);
+  p.set('limit', PAGE_SIZE);
+  p.set('offset', currentOffset);
+  return p.toString();
+}
+
+function formatDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
+    + ' ' + d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+}
+
+function tagHTML(label, cls) {
+  return `<span class="stat-tag ${cls}">${label}</span>`;
+}
+
+async function loadActivities() {
+  try {
+    const res = await fetch('/api/activities?' + qs());
+    const data = await res.json();
+    renderFeed(data.items);
+    renderPagination(data.total);
+  } catch (e) {
+    $feed.innerHTML = '<div class="empty">Failed to load data.</div>';
+  }
+}
+
+function renderFeed(items) {
+  if (!items.length) { $feed.innerHTML = '<div class="empty">No activities found.</div>'; return; }
+  $feed.innerHTML = items.map(a => `
+    <div class="feed-item">
+      <div class="meta">
+        ${tagHTML(a.subsystem, 'tag-' + a.subsystem)}
+        ${tagHTML(a.source, 'tag-' + a.source)}
+        <span>${a.author}</span>
+        <span>${formatDate(a.date)}</span>
+      </div>
+      <div class="title"><a href="${a.url}" target="_blank" rel="noopener">${escHtml(a.title)}</a></div>
+      ${a.summary ? `<div class="summary">${escHtml(a.summary)}</div>` : ''}
+    </div>`).join('');
+}
+
+function renderPagination(total) {
+  const pages = Math.ceil(total / PAGE_SIZE);
+  const cur = Math.floor(currentOffset / PAGE_SIZE);
+  if (pages <= 1) { $pagination.innerHTML = ''; return; }
+  let html = '';
+  if (cur > 0) html += `<button onclick="goPage(${cur - 1})">Prev</button>`;
+  html += `<span class="status">${cur + 1} / ${pages}</span>`;
+  if (cur < pages - 1) html += `<button onclick="goPage(${cur + 1})">Next</button>`;
+  $pagination.innerHTML = html;
+}
+
+function goPage(p) { currentOffset = p * PAGE_SIZE; loadActivities(); }
+
+async function loadStats() {
+  try {
+    const data = await fetch('/api/stats').then(r => r.json());
+    renderStats(data);
+  } catch { $stats.innerHTML = ''; }
+}
+
+function renderStats(s) {
+  const card = (title, value, extra) => `
+    <div class="stat-card">
+      <h3>${title}</h3>
+      <div class="value">${value}</div>
+      ${extra || ''}
+    </div>`;
+
+  const mmTotal = (s.mm_lore || 0) + (s.mm_git || 0);
+  const cxlTotal = (s.cxl_lore || 0) + (s.cxl_git || 0);
+
+  $stats.innerHTML =
+    card('Total Activities', s.total || 0) +
+    card('Memory Management', mmTotal,
+      `<div class="stat-row">${tagHTML('lore ' + (s.mm_lore||0), 'tag-lore')}${tagHTML('git ' + (s.mm_git||0), 'tag-git')}</div>`) +
+    card('CXL', cxlTotal,
+      `<div class="stat-row">${tagHTML('lore ' + (s.cxl_lore||0), 'tag-lore')}${tagHTML('git ' + (s.cxl_git||0), 'tag-git')}</div>`);
+}
+
+async function doRefresh() {
+  $refreshBtn.disabled = true;
+  $refreshBtn.textContent = '';
+  $refreshBtn.innerHTML = '<span class="spinner"></span>';
+  $status.textContent = 'Refreshing...';
+  try {
+    const data = await fetch('/api/refresh', { method: 'POST' }).then(r => r.json());
+    $status.textContent = `+${data.inserted} new`;
+    await Promise.all([loadActivities(), loadStats()]);
+  } catch { $status.textContent = 'Refresh failed'; }
+  $refreshBtn.disabled = false;
+  $refreshBtn.textContent = 'Refresh';
+}
+
+function escHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+$filterSub.onchange = $filterSrc.onchange = () => { currentOffset = 0; loadActivities(); };
+$refreshBtn.onclick = doRefresh;
+
+loadActivities();
+loadStats();
+</script>
+</body>
+</html>
