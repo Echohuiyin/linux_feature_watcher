@@ -1,61 +1,41 @@
-# 架构设计
+# 架构设计（小白版）
 
-目标与约束见 [`spec.md`](spec.md)。本文描述**当前实现**的数据源、分层与数据流。
+这套系统可以理解成 5 层：
 
-## 1. 数据源
+1. **fetcher**：从 lore / kernel 抓原始数据
+2. **parser**：把原始数据转成统一 `Activity`
+3. **store**：写入 SQLite，并提供 FTS 搜索
+4. **api**：提供 `/api/*` 接口
+5. **app/web**：定时任务 + 页面展示
 
-| 源 | 方式 | 说明 |
-|---|---|---|
-| lore（mm / cxl 列表） | `git` 克隆 public-inbox 分片 | HTTP/Atom 被 Anubis 拦截，故不用 REST/网页 |
-| torvalds/linux | `git` 浅克隆 + `git log -- path` | 多镜像：HTTPS、GitHub、`git://`、edge kernel |
+## 数据从哪里来
 
-lore 每封邮件对应一个 commit，树中 blob `m` 为 RFC822 正文；**URL 必须用邮件头 `Message-ID`**，不能用 git commit SHA。
+- lore：public-inbox 的 git 分片仓库
+- kernel：`torvalds/linux`，多镜像回退
 
-## 2. 分层与职责
+重点：lore 链接必须用 **Message-ID**，不能用 commit SHA。
 
-```
-fetcher → parser → store ← api (routes + refresh + notify)
-                ↑
-         app (scheduler + static)
-```
+## 一次刷新做了什么
 
-| 模块 | 职责 |
-|---|---|
-| `fetcher/lore.py` | 选 shard → clone/fetch → `git show :m` 抽头 → `message_id` 等 |
-| `fetcher/git.py` | 多镜像 clone/fetch → `git log` 行 |
-| `parser/feed.py` / `commit.py` | 原始数据 → `Activity` |
-| `store/db.py` | SQLite、`activities`、FTS5 `activities_fts`（触发器）、去重 |
-| `api/routes.py` | REST；`q` 走 FTS |
-| `api/refresh.py` | 编排抓取与入库；聚合新行 |
-| `api/notify.py` | 可选 Webhook / SMTP |
-| `config.py` | 环境变量 |
-| `app.py` | 生命周期、定时刷新、静态页 |
+`refresh_all` 会：
+1. 抓 lore 和 kernel
+2. 解析成 `Activity`
+3. 去重入库（`unique_id`）
+4. 若有新数据，按配置发 Webhook/邮件通知
 
-## 3. 数据模型（`activities`）
+## 关键表
 
-| 字段 | 说明 |
-|---|---|
-| `source` | `lore` / `git` |
-| `subsystem` | `mm` / `cxl` |
-| `unique_id` | Message-ID 或 commit SHA，唯一去重 |
-| `title` `author` `date` `url` `summary` | 展示与 FTS 索引字段 |
+`activities`：
+- `source`：`lore` / `git`
+- `subsystem`：`mm` / `cxl`
+- `unique_id`：唯一键（用于去重）
+- `title/author/date/url/summary`：展示字段
 
-## 4. 数据流（简）
+并有 `activities_fts` 用于全文检索。
 
-定时或手动 `refresh_all` → lore / kernel 并行抓取 → 解析 → `insert_many` → 若有新行且配置了通知则 Webhook/邮件 → UI 经 `/api/*` 读库。
+## 规格对照
 
-## 5. 健壮性要点
-
-- 分片与镜像失败：回退 / 换 URL；单源异常不阻塞另一源  
-- 超时：`asyncio.wait_for`（lore / kernel 分别设限）  
-- 去重：`unique_id` 唯一约束  
-
-## 6. 规格对照（当前）
-
-| 项 | 状态 |
-|---|---|
-| 源码 ≤ 2K 行（测试除外） | ~990 行 |
-| 测试 | `pytest tests/` 全绿 |
-| 分层与函数长度 | 符合 `spec.md` |
-
-扩展子系统：增加 `LORE_REPOS` / `SUBSYSTEM_PATHS` 与 refresh 中的一路即可。
+- 源码 < 2000 行：满足
+- 函数 <= 50 行：满足
+- 分层解耦：满足
+- 测试覆盖各层：满足

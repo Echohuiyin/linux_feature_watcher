@@ -1,31 +1,25 @@
-# 项目进度
+# 项目进度（简版）
 
-## 快照
+## 当前状态
 
-| 项 | 值 |
-|---|---|
-| 源码（`src/**/*.py`） | ~990 / 2000 行 |
-| 测试 | `pytest tests/` 本地全绿 |
-| 部署 | Docker Compose 或本地 `uvicorn` |
+- 核心功能：已完成
+- 测试：`pytest tests/` 全绿
+- 部署：支持 `./scripts/deploy.sh`
 
-## 已实现能力（相对初版）
+## 已实现功能
 
-- **抓取**：lore / kernel 均走 git；lore 链接基于 **Message-ID**；kernel **多镜像** fallback。  
-- **存储与查询**：SQLite + **FTS5**（`activities_fts` + 触发器）；API `q=` 与首页搜索。  
-- **配置**：`TRACKER_DB_PATH`、`REFRESH_INTERVAL_MINUTES`（`src/config.py`）。  
-- **通知**：`NOTIFY_WEBHOOK_URL`、可选 SMTP（`src/api/notify.py`）。  
-- **运维**：`Dockerfile`、`docker-compose.yml`、**一键** `./scripts/deploy.sh`、`scripts/warmup.sh`。
+- lore + kernel 双源抓取
+- Message-ID 正确生成 lore 链接
+- SQLite 入库 + 去重 + FTS 搜索
+- Web 页面筛选/搜索/分页
+- 定时刷新 + 手动刷新
+- 可选 Webhook/SMTP 通知
+- Docker 与缓存预热脚本
 
-## 规格（`spec.md`）对照
+## 规格检查（spec.md）
 
-| 要求 | 说明 |
-|---|---|
-| ≤2K 行源码、函数 ≤50 行 | 当前满足 |
-| 模块有测试 | 各层均有测试 |
-| 分层解耦 | fetcher / parser / store / api / app |
-
-## 文档索引
-
-- 部署与一键脚本：**[`README.md`](README.md)**  
-- 架构细节：本目录 [`design.md`](design.md)  
-- 原始约束：[`spec.md`](spec.md)
+- [x] 源码 <= 2000 行
+- [x] 每个模块有测试
+- [x] 每次迭代通过用例并提交
+- [x] 分层解耦、函数 <= 50 行
+- [x] 文档小白风格、简要明了
