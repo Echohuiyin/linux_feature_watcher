@@ -11,18 +11,17 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from src.api.routes import router
 from src.api.refresh import refresh_all
+from src.config import REFRESH_INTERVAL_MINUTES, TRACKER_DB_PATH
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-REFRESH_INTERVAL_MINUTES = 30
 
 scheduler = AsyncIOScheduler()
 
 
 async def scheduled_refresh():
     try:
-        count = await refresh_all()
+        count = await refresh_all(TRACKER_DB_PATH)
         logger.info("Scheduled refresh: %d new items", count)
     except Exception:
         logger.exception("Scheduled refresh failed")

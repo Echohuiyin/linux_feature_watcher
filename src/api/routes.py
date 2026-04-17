@@ -10,10 +10,11 @@ from src.store.db import (
     count_activities, get_stats,
 )
 from src.api import refresh as refresh_mod
+from src.config import TRACKER_DB_PATH
 
 router = APIRouter(prefix="/api")
 
-DB_PATH = "tracker.db"
+DB_PATH = TRACKER_DB_PATH
 
 
 def _get_conn():

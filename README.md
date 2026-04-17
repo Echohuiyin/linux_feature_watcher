@@ -11,7 +11,7 @@
 - 双数据源并发抓取（lore 邮件列表 + 主线 git 仓库）
 - 深色主题响应式 Web 界面，支持按子系统 / 来源过滤
 - 活动分页展示、统计面板、手动刷新按钮
-- 定时任务每 30 分钟自动刷新
+- 定时任务默认每 30 分钟自动刷新（可用环境变量调整）
 - 失败源不影响其他源（graceful degradation），TLS/超时自动重试
 
 ## 系统要求
@@ -47,7 +47,7 @@ pip install -r requirements.txt
 python3 -m pytest tests/ -v
 ```
 
-应看到 **64 passed**。
+应看到 **70 passed**（或当前仓库测试总数）。
 
 ### 3. 启动服务
 
@@ -55,7 +55,7 @@ python3 -m pytest tests/ -v
 uvicorn src.app:app --host 0.0.0.0 --port 8000
 ```
 
-首次启动会触发一次数据抓取（lore 是浅克隆 public-inbox 仓库，kernel 是浅克隆 torvalds/linux），大约 1–3 分钟；之后每 30 分钟自动增量刷新。
+首次启动会触发一次数据抓取（lore 是浅克隆 public-inbox 仓库，kernel 是浅克隆 torvalds/linux），大约 1–3 分钟；之后按 `REFRESH_INTERVAL_MINUTES`（默认 30）自动增量刷新。
 
 ### 4. 访问
 
@@ -96,6 +96,19 @@ curl 'http://localhost:8000/api/activities?subsystem=cxl&limit=5'
 curl -X POST http://localhost:8000/api/refresh
 ```
 
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `TRACKER_DB_PATH` | `tracker.db` | SQLite 数据库路径（相对工作目录或绝对路径） |
+| `REFRESH_INTERVAL_MINUTES` | `30` | 定时刷新间隔（分钟，最小为 1；非法值回退为默认） |
+
+示例：
+
+```bash
+REFRESH_INTERVAL_MINUTES=15 TRACKER_DB_PATH=/var/lib/tracker.db uvicorn src.app:app --host 0.0.0.0 --port 8000
+```
+
 ## 项目布局
 
 ```
@@ -107,13 +120,14 @@ rtc_test/
 ├── requirements.txt
 ├── src/
 │   ├── app.py             # 应用入口 + APScheduler
+│   ├── config.py          # 环境变量（DB 路径、刷新间隔）
 │   ├── fetcher/           # 数据抓取层（lore, git）
 │   ├── parser/            # 数据解析层（feed, commit）
 │   ├── store/             # SQLite 存储层
 │   └── api/               # FastAPI 路由 + 刷新管道
 ├── static/
 │   └── index.html         # 前端单页
-└── tests/                 # 64 个单元/集成测试
+└── tests/                 # 单元/集成测试
 ```
 
 ## 常见问题
@@ -127,8 +141,8 @@ A: 项目配置了 kernel.org → GitHub 镜像双通道 fallback。两者都不
 **Q: 端口 8000 被占用？**
 A: 指定别的端口：`uvicorn src.app:app --port 8001`
 
-**Q: 想修改刷新间隔？**
-A: 编辑 `src/app.py` 中的 `REFRESH_INTERVAL_MINUTES`。
+**Q: 想修改刷新间隔或数据库路径？**
+A: 设置环境变量 `REFRESH_INTERVAL_MINUTES` 与 `TRACKER_DB_PATH`（见上文「环境变量」）。
 
 ## 清理
 

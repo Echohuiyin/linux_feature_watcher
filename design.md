@@ -95,7 +95,8 @@ graph TD
 | Store   | `store/db.py` | `Activity` dataclass + SQLite CRUD（去重、过滤、分页、统计）|
 | API     | `api/routes.py` | FastAPI 路由：`/api/activities`、`/api/stats`、`/api/refresh` |
 | API     | `api/refresh.py` | 编排 fetch → parse → insert，两个源独立，单源失败不影响另一源 |
-| App     | `app.py` | Lifespan 管理 + APScheduler（启动即刷一次，之后每 30min）|
+| Config  | `config.py` | `TRACKER_DB_PATH`、`REFRESH_INTERVAL_MINUTES` 等环境变量 |
+| App     | `app.py` | Lifespan 管理 + APScheduler（启动即刷一次，之后按配置间隔）|
 | Web     | `static/index.html` | 单页原生 HTML/CSS/JS，无框架 |
 
 ## 5. 数据模型

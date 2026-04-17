@@ -4,11 +4,28 @@
 
 | 指标 | 数值 |
 |---|---|
-| 源码行数 | **942** / 2000（47%）|
-| 测试行数 | 727 |
-| 测试用例 | **64 passed** |
-| Git commit | 8 |
+| 源码行数 | **~737** / 2000（约 37%）|
+| 测试行数 | （随迭代增长）|
+| 测试用例 | **70 passed** |
+| Git commit | （见 `git log`）|
 | 运行状态 | ✅ 可本地部署，lore 数据稳定抓取 |
+
+## 里程碑提交整理（按时间从旧到新）
+
+下表对应 `git log` 中紧挨着的三个早期提交（`ba5b72a` → `5bed43f` → `ca3f70e`）；**当前**最新提交请以 `git log -3` 为准。
+
+| Commit | 标题 | 说明 |
+|---|---|---|
+| `ba5b72a` | `v1` | 可工作的中间里程碑（抓取、解析、API、前端与定时任务已贯通）。 |
+| `5bed43f` | `v1.1` | **lore 链接修复**：从 public-inbox 的 `m` blob 解析 **Message-ID**，拼出正确的 lore.kernel.org URL；`unique_id` 与解析管道同步调整。 |
+| `ca3f70e` | `docs: add README, design, and progress documents` | 新增部署说明、架构设计（含 mermaid）、本进度文档；无业务逻辑变更。 |
+
+> 建议后续新提交使用 **Conventional Commits** 风格（`feat:` / `fix:` / `docs:`），避免仅用 `v1.x` 作为唯一说明。
+
+### 配置 — 环境变量 &nbsp;`506748a`
+
+- `src/config.py`：`TRACKER_DB_PATH`、`REFRESH_INTERVAL_MINUTES`
+- `app.py` / `routes.py` 共用同一套路径与间隔；新增 `tests/test_config.py`
 
 ## 迭代历史
 
@@ -87,15 +104,15 @@
 |---|---|---|
 | 代码 ≤ 2K 行（测试除外）| 942 行 | ✅ 47% |
 | 函数 ≤ 50 行 | 最长 ~40 行 | ✅ |
-| 每个函数和模块需测试 | 64 个测试覆盖 7 个模块 | ✅ |
-| 每次迭代通过用例并提交 | 8 次 commit，每次全绿 | ✅ |
+| 每个函数和模块需测试 | 70 个测试覆盖含 `config` 等模块 | ✅ |
+| 每次迭代通过用例并提交 | 每次变更跑通 `pytest` | ✅ |
 | 分层解耦 | 6 层单向依赖 | ✅ |
 
 ## 已知限制 / 后续工作
 
 - [ ] kernel.org git clone 在某些网络环境下偶发 TLS reset（Anubis 对 git 路径偶尔也会介入），目前回退到 GitHub 镜像仍可能失败。考虑加入 `git://` 协议（端口 9418）或纯 HTTP mirror。
 - [ ] 前端仅支持基本筛选，暂无全文搜索；可接 SQLite FTS5。
-- [ ] 定时任务目前 30 分钟固定，可考虑做成 env var。
+- [x] 定时任务间隔与 DB 路径：`REFRESH_INTERVAL_MINUTES`、`TRACKER_DB_PATH`（见 `src/config.py`、README）。
 - [ ] 目前缓存 `.cache/` 首次克隆仍然比较慢，可考虑提供一个预热脚本或 docker image。
 - [ ] 推送通知（邮件 / Webhook）尚未实现。
 
