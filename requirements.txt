@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+httpx
+feedparser
+apscheduler
+pytest
+pytest-asyncio
+pytest-httpx
