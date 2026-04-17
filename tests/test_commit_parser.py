@@ -1,93 +1,67 @@
-"""Tests for GitHub commit parser."""
+"""Tests for kernel git-log line parser."""
 
 import pytest
 from src.parser.commit import (
-    parse_commits, _extract_title, _extract_author,
-    _extract_date, _extract_summary,
+    parse_kernel_log, _is_valid_line, _split_line, _line_to_activity,
 )
 
-SAMPLE_COMMITS = [
-    {
-        "sha": "abc123def456",
-        "commit": {
-            "message": "mm: fix page alloc race condition\n\n"
-                       "This fixes a race between page allocation and reclaim\n"
-                       "that could lead to use-after-free.",
-            "author": {"name": "Alice Dev", "date": "2026-04-17T10:00:00Z"},
-        },
-        "html_url": "https://github.com/torvalds/linux/commit/abc123def456",
-    },
-    {
-        "sha": "789xyz",
-        "commit": {
-            "message": "cxl/mem: add hotplug support",
-            "author": {"name": "Bob CXL", "date": "2026-04-16T08:00:00Z"},
-        },
-        "html_url": "https://github.com/torvalds/linux/commit/789xyz",
-    },
+SAMPLE_LINES = [
+    "abc123def456|alice@kernel.org|mm: fix page alloc race|2026-04-17T10:00:00+00:00",
+    "789xyz|bob@kernel.org|cxl/mem: add hotplug support|2026-04-16T08:00:00+00:00",
 ]
 
 
-class TestParseCommits:
+class TestParseKernelLog:
     def test_returns_correct_count(self):
-        activities = parse_commits(SAMPLE_COMMITS, "mm")
+        activities = parse_kernel_log(SAMPLE_LINES, "mm")
         assert len(activities) == 2
 
     def test_activity_fields(self):
-        activities = parse_commits(SAMPLE_COMMITS, "mm")
+        activities = parse_kernel_log(SAMPLE_LINES, "mm")
         act = activities[0]
         assert act.source == "git"
         assert act.subsystem == "mm"
-        assert act.title == "mm: fix page alloc race condition"
-        assert act.author == "Alice Dev"
-        assert act.date == "2026-04-17T10:00:00Z"
-        assert "abc123" in act.url
+        assert act.title == "mm: fix page alloc race"
+        assert act.author == "alice@kernel.org"
+        assert "2026-04-17" in act.date
+        assert "abc123def456" in act.url
         assert act.unique_id == "abc123def456"
 
-    def test_empty_list(self):
-        assert parse_commits([], "mm") == []
+    def test_empty_input(self):
+        assert parse_kernel_log([], "mm") == []
+
+    def test_skips_invalid_lines(self):
+        lines = ["abc|dev|title|date", "garbage", ""]
+        result = parse_kernel_log(lines, "mm")
+        assert len(result) == 1
 
 
-class TestExtractTitle:
-    def test_first_line(self):
-        info = {"message": "title line\n\nbody text"}
-        assert _extract_title(info) == "title line"
+class TestIsValidLine:
+    def test_valid(self):
+        assert _is_valid_line("a|b|c|d") is True
 
-    def test_single_line(self):
-        info = {"message": "just a title"}
-        assert _extract_title(info) == "just a title"
-
-    def test_empty_message(self):
-        assert _extract_title({}) == ""
+    def test_invalid(self):
+        assert _is_valid_line("no-pipes") is False
 
 
-class TestExtractAuthor:
-    def test_extracts_name(self):
-        info = {"author": {"name": "Dev"}}
-        assert _extract_author(info) == "Dev"
-
-    def test_missing_author(self):
-        assert _extract_author({}) == "unknown"
-
-
-class TestExtractDate:
-    def test_extracts_date(self):
-        info = {"author": {"date": "2026-01-01"}}
-        assert _extract_date(info) == "2026-01-01"
-
-    def test_missing_date(self):
-        assert _extract_date({}) == ""
+class TestSplitLine:
+    def test_basic_split(self):
+        sha, author, title, date = _split_line(
+            "abc|dev@k.org|mm: fix|2026-01-01T00:00:00+00:00"
+        )
+        assert sha == "abc"
+        assert author == "dev@k.org"
+        assert title == "mm: fix"
 
 
-class TestExtractSummary:
-    def test_body_after_title(self):
-        info = {"message": "title\n\nbody content here"}
-        assert _extract_summary(info) == "body content here"
-
-    def test_no_body(self):
-        info = {"message": "title only"}
-        assert _extract_summary(info) == ""
-
-    def test_truncates(self):
-        info = {"message": "title\n" + "x" * 600}
-        assert len(_extract_summary(info)) == 500
+class TestLineToActivity:
+    def test_creates_activity(self):
+        act = _line_to_activity(
+            "sha123|dev@kernel.org|mm: test commit|2026-04-17T10:00:00+00:00",
+            "mm",
+        )
+        assert act.source == "git"
+        assert act.subsystem == "mm"
+        assert act.title == "mm: test commit"
+        assert act.unique_id == "sha123"
+        assert "git.kernel.org" in act.url

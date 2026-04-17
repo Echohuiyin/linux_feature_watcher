@@ -1,54 +1,117 @@
-"""Tests for lore.kernel.org Atom feed fetcher."""
+"""Tests for lore.kernel.org git-based fetcher."""
 
 import pytest
-import httpx
-from pytest_httpx import HTTPXMock
-from src.fetcher.lore import build_feed_url, fetch_feed, fetch_all_feeds, FEED_URLS
+from unittest.mock import AsyncMock, patch, MagicMock
+from src.fetcher.lore import (
+    fetch_lore_log, fetch_all_lore_logs,
+    _find_latest_shard, LORE_REPOS,
+)
 
-SAMPLE_ATOM = """<?xml version="1.0"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <title>linux-mm</title>
-  <entry><title>test patch</title></entry>
-</feed>"""
+SAMPLE_LOG = (
+    "abc123|dev@kernel.org|[PATCH] mm: fix fault|2026-04-17T10:00:00+00:00\n"
+    "def456|user@lkml.org|[RFC] mm: new alloc|2026-04-16T08:00:00+00:00\n"
+)
 
 
-class TestBuildFeedUrl:
-    def test_mm_url(self):
-        url = build_feed_url("mm")
-        assert "linux-mm" in url
+class TestFindLatestShard:
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_finds_highest_shard(self):
+        call_count = 0
 
-    def test_cxl_url(self):
-        url = build_feed_url("cxl")
-        assert "linux-cxl" in url
+        async def mock_run_git(cmd, cwd=None):
+            nonlocal call_count
+            call_count += 1
+            url = cmd[-1]
+            if "/0" in url or "/1" in url:
+                return "sha refs/heads/master"
+            raise RuntimeError("not found")
 
-    def test_unknown_raises(self):
+        with patch("src.fetcher.lore._run_git", side_effect=mock_run_git):
+            shard = await _find_latest_shard(LORE_REPOS["mm"])
+        assert shard == 1
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_returns_zero_when_only_shard_zero(self):
+        async def mock_run_git(cmd, cwd=None):
+            if "/0" in cmd[-1]:
+                return "sha refs/heads/master"
+            raise RuntimeError("not found")
+
+        with patch("src.fetcher.lore._run_git", side_effect=mock_run_git):
+            shard = await _find_latest_shard(LORE_REPOS["mm"])
+        assert shard == 0
+
+
+class TestFetchLoreLog:
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_returns_log_lines(self, tmp_path):
+        async def mock_run_git(cmd, cwd=None):
+            if "ls-remote" in cmd:
+                if "/0" in cmd[-1]:
+                    return "sha refs/heads/master"
+                raise RuntimeError("not found")
+            if "clone" in cmd:
+                import os
+                os.makedirs(cmd[-1], exist_ok=True)
+                return ""
+            if "log" in cmd:
+                return SAMPLE_LOG
+            return ""
+
+        with patch("src.fetcher.lore._run_git", side_effect=mock_run_git):
+            lines = await fetch_lore_log("mm", str(tmp_path / "cache"))
+        assert len(lines) == 2
+        assert "abc123" in lines[0]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_unknown_subsystem_raises(self):
         with pytest.raises(ValueError, match="Unknown subsystem"):
-            build_feed_url("unknown")
+            await fetch_lore_log("unknown")
 
 
-@pytest.mark.asyncio(loop_scope="function")
-class TestFetchFeed:
-    async def test_returns_xml(self, httpx_mock: HTTPXMock):
-        httpx_mock.add_response(url=FEED_URLS["mm"], text=SAMPLE_ATOM)
-        async with httpx.AsyncClient() as client:
-            result = await fetch_feed(client, "mm")
-        assert "<feed" in result
-        assert "test patch" in result
+class TestFetchAllLoreLogs:
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_fetches_all_subsystems(self, tmp_path):
+        async def mock_run_git(cmd, cwd=None):
+            if "ls-remote" in cmd:
+                if "/0" in cmd[-1]:
+                    return "sha refs/heads/master"
+                raise RuntimeError("not found")
+            if "clone" in cmd:
+                import os
+                os.makedirs(cmd[-1], exist_ok=True)
+                return ""
+            if "log" in cmd:
+                return SAMPLE_LOG
+            return ""
 
-    async def test_raises_on_http_error(self, httpx_mock: HTTPXMock):
-        httpx_mock.add_response(url=FEED_URLS["mm"], status_code=500)
-        async with httpx.AsyncClient() as client:
-            with pytest.raises(httpx.HTTPStatusError):
-                await fetch_feed(client, "mm")
-
-
-@pytest.mark.asyncio(loop_scope="function")
-class TestFetchAllFeeds:
-    async def test_fetches_all_subsystems(self, httpx_mock: HTTPXMock):
-        for url in FEED_URLS.values():
-            httpx_mock.add_response(url=url, text=SAMPLE_ATOM)
-        async with httpx.AsyncClient() as client:
-            results = await fetch_all_feeds(client)
+        with patch("src.fetcher.lore._run_git", side_effect=mock_run_git):
+            results = await fetch_all_lore_logs(str(tmp_path / "cache"))
         assert "mm" in results
         assert "cxl" in results
-        assert "<feed" in results["mm"]
+        assert len(results["mm"]) == 2
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_continues_on_failure(self, tmp_path):
+        call_idx = {"n": 0}
+
+        async def mock_run_git(cmd, cwd=None):
+            call_idx["n"] += 1
+            if "ls-remote" in cmd:
+                if "linux-mm" in cmd[-1] and "/0" in cmd[-1]:
+                    raise RuntimeError("network error")
+                if "/0" in cmd[-1]:
+                    return "sha refs/heads/master"
+                raise RuntimeError("not found")
+            if "clone" in cmd:
+                import os
+                os.makedirs(cmd[-1], exist_ok=True)
+                return ""
+            if "log" in cmd:
+                return SAMPLE_LOG
+            return ""
+
+        with patch("src.fetcher.lore._run_git", side_effect=mock_run_git):
+            results = await fetch_all_lore_logs(str(tmp_path / "cache"))
+        assert results["mm"] == []
+        assert len(results["cxl"]) == 2

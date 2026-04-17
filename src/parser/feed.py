@@ -1,59 +1,41 @@
-"""Parse Atom feed XML from lore.kernel.org into Activity objects."""
+"""Parse git-log lines from lore.kernel.org repos into Activity objects.
 
-import feedparser
+Each line has format: sha|email|subject|iso_date
+"""
+
 from src.store.db import Activity
 
-
-def parse_feed(xml_text: str, subsystem: str) -> list[Activity]:
-    """Parse an Atom feed and return a list of Activity objects."""
-    feed = feedparser.parse(xml_text)
-    return [_entry_to_activity(entry, subsystem) for entry in feed.entries]
+LORE_URL_TEMPLATE = "https://lore.kernel.org/linux-{subsystem}/{sha}"
 
 
-def _entry_to_activity(entry: dict, subsystem: str) -> Activity:
+def parse_lore_log(lines: list[str], subsystem: str) -> list[Activity]:
+    """Parse lore git-log lines into Activity objects."""
+    return [
+        _line_to_activity(line, subsystem)
+        for line in lines
+        if _is_valid_line(line)
+    ]
+
+
+def _is_valid_line(line: str) -> bool:
+    return line.count("|") >= 3
+
+
+def _line_to_activity(line: str, subsystem: str) -> Activity:
+    sha, author, title, date = _split_line(line)
     return Activity(
         source="lore",
         subsystem=subsystem,
-        title=_clean_title(getattr(entry, "title", "")),
-        author=_extract_author(entry),
-        date=_extract_date(entry),
-        url=getattr(entry, "link", ""),
-        summary=_extract_summary(entry),
-        unique_id=_extract_message_id(entry),
+        title=title.strip(),
+        author=author.strip(),
+        date=date.strip(),
+        url=LORE_URL_TEMPLATE.format(subsystem=subsystem, sha=sha),
+        summary="",
+        unique_id=sha,
     )
 
 
-def _clean_title(title: str) -> str:
-    return title.strip().replace("\n", " ")
-
-
-def _extract_author(entry) -> str:
-    if hasattr(entry, "author"):
-        return entry.author
-    if hasattr(entry, "authors") and entry.authors:
-        return entry.authors[0].get("name", "unknown")
-    return "unknown"
-
-
-def _extract_date(entry) -> str:
-    for field in ("updated", "published"):
-        val = getattr(entry, field, None)
-        if val:
-            return val
-    return ""
-
-
-def _extract_summary(entry) -> str:
-    summary = getattr(entry, "summary", "")
-    if not summary:
-        content = getattr(entry, "content", None)
-        if content and len(content) > 0:
-            summary = content[0].get("value", "")
-    return summary[:500]
-
-
-def _extract_message_id(entry) -> str:
-    entry_id = getattr(entry, "id", "")
-    if entry_id:
-        return entry_id
-    return getattr(entry, "link", "")
+def _split_line(line: str) -> tuple[str, str, str, str]:
+    """Split a git-log line into (sha, author, title, date)."""
+    parts = line.split("|", 3)
+    return parts[0], parts[1], parts[2], parts[3]

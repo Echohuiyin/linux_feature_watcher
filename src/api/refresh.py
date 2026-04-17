@@ -1,12 +1,14 @@
 """Data refresh: fetch, parse, and store in one pipeline."""
 
-import httpx
+import logging
 
-from src.fetcher.lore import fetch_all_feeds
-from src.fetcher.git import fetch_all_commits
-from src.parser.feed import parse_feed
-from src.parser.commit import parse_commits
+from src.fetcher.lore import fetch_all_lore_logs
+from src.fetcher.git import fetch_all_kernel_logs
+from src.parser.feed import parse_lore_log
+from src.parser.commit import parse_kernel_log
 from src.store.db import connect, init_db, insert_many
+
+logger = logging.getLogger(__name__)
 
 
 async def refresh_all(db_path: str = "tracker.db") -> int:
@@ -15,27 +17,34 @@ async def refresh_all(db_path: str = "tracker.db") -> int:
     init_db(conn)
     try:
         count = 0
-        async with httpx.AsyncClient() as client:
-            count += await _refresh_lore(client, conn)
-            count += await _refresh_git(client, conn)
+        count += await _refresh_lore(conn)
+        count += await _refresh_kernel(conn)
         return count
     finally:
         conn.close()
 
 
-async def _refresh_lore(client: httpx.AsyncClient, conn) -> int:
-    feeds = await fetch_all_feeds(client)
-    count = 0
-    for subsystem, xml_text in feeds.items():
-        activities = parse_feed(xml_text, subsystem)
-        count += insert_many(conn, activities)
-    return count
+async def _refresh_lore(conn) -> int:
+    try:
+        logs = await fetch_all_lore_logs()
+        count = 0
+        for subsystem, lines in logs.items():
+            activities = parse_lore_log(lines, subsystem)
+            count += insert_many(conn, activities)
+        return count
+    except Exception:
+        logger.exception("Lore refresh failed")
+        return 0
 
 
-async def _refresh_git(client: httpx.AsyncClient, conn) -> int:
-    all_commits = await fetch_all_commits(client)
-    count = 0
-    for subsystem, commits_json in all_commits.items():
-        activities = parse_commits(commits_json, subsystem)
-        count += insert_many(conn, activities)
-    return count
+async def _refresh_kernel(conn) -> int:
+    try:
+        logs = await fetch_all_kernel_logs()
+        count = 0
+        for subsystem, lines in logs.items():
+            activities = parse_kernel_log(lines, subsystem)
+            count += insert_many(conn, activities)
+        return count
+    except Exception:
+        logger.exception("Kernel git refresh failed")
+        return 0

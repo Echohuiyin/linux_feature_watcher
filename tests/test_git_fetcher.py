@@ -1,69 +1,70 @@
-"""Tests for GitHub mirror commit fetcher."""
+"""Tests for kernel git repo fetcher."""
 
+import os
 import pytest
-import httpx
-from pytest_httpx import HTTPXMock
+from unittest.mock import patch
 from src.fetcher.git import (
-    build_commits_url, fetch_commits, fetch_all_commits,
-    GITHUB_API, SUBSYSTEM_PATHS,
+    fetch_kernel_log, fetch_all_kernel_logs, SUBSYSTEM_PATHS,
 )
 
-SAMPLE_COMMITS = [
-    {
-        "sha": "abc123",
-        "commit": {
-            "message": "mm: fix page alloc",
-            "author": {"name": "Dev", "date": "2026-04-17T10:00:00Z"},
-        },
-        "html_url": "https://github.com/torvalds/linux/commit/abc123",
-    }
-]
+SAMPLE_LOG = (
+    "aaa111|dev@kernel.org|mm: fix page alloc|2026-04-17T10:00:00+00:00\n"
+    "bbb222|dev@kernel.org|mm: update reclaim|2026-04-16T08:00:00+00:00\n"
+)
 
 
-class TestBuildCommitsUrl:
-    def test_mm_path(self):
-        url = build_commits_url("mm")
-        assert "path=mm/" in url
+class TestFetchKernelLog:
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_returns_log_lines(self, tmp_path):
+        async def mock_run_git(cmd, cwd=None):
+            if "clone" in cmd:
+                os.makedirs(cmd[-1], exist_ok=True)
+                return ""
+            if "log" in cmd:
+                return SAMPLE_LOG
+            return ""
 
-    def test_cxl_path(self):
-        url = build_commits_url("cxl")
-        assert "path=drivers/cxl/" in url
+        with patch("src.fetcher.git._run_git", side_effect=mock_run_git):
+            lines = await fetch_kernel_log("mm", str(tmp_path / "cache"))
+        assert len(lines) == 2
+        assert "aaa111" in lines[0]
 
-    def test_per_page(self):
-        url = build_commits_url("mm", per_page=10)
-        assert "per_page=10" in url
-
-    def test_unknown_raises(self):
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_unknown_subsystem_raises(self):
         with pytest.raises(ValueError, match="Unknown subsystem"):
-            build_commits_url("unknown")
+            await fetch_kernel_log("unknown")
 
 
-@pytest.mark.asyncio(loop_scope="function")
-class TestFetchCommits:
-    async def test_returns_commits(self, httpx_mock: HTTPXMock):
-        url = build_commits_url("mm")
-        httpx_mock.add_response(url=url, json=SAMPLE_COMMITS)
-        async with httpx.AsyncClient() as client:
-            result = await fetch_commits(client, "mm")
-        assert len(result) == 1
-        assert result[0]["sha"] == "abc123"
+class TestFetchAllKernelLogs:
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_fetches_all_subsystems(self, tmp_path):
+        async def mock_run_git(cmd, cwd=None):
+            if "clone" in cmd:
+                os.makedirs(cmd[-1], exist_ok=True)
+                return ""
+            if "log" in cmd:
+                return SAMPLE_LOG
+            return ""
 
-    async def test_raises_on_http_error(self, httpx_mock: HTTPXMock):
-        url = build_commits_url("mm")
-        httpx_mock.add_response(url=url, status_code=403)
-        async with httpx.AsyncClient() as client:
-            with pytest.raises(httpx.HTTPStatusError):
-                await fetch_commits(client, "mm")
-
-
-@pytest.mark.asyncio(loop_scope="function")
-class TestFetchAllCommits:
-    async def test_fetches_all_subsystems(self, httpx_mock: HTTPXMock):
-        for sub in SUBSYSTEM_PATHS:
-            url = build_commits_url(sub)
-            httpx_mock.add_response(url=url, json=SAMPLE_COMMITS)
-        async with httpx.AsyncClient() as client:
-            results = await fetch_all_commits(client)
+        with patch("src.fetcher.git._run_git", side_effect=mock_run_git):
+            results = await fetch_all_kernel_logs(str(tmp_path / "cache"))
         assert "mm" in results
         assert "cxl" in results
-        assert len(results["mm"]) == 1
+        assert len(results["mm"]) == 2
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_continues_on_failure(self, tmp_path):
+        async def mock_run_git(cmd, cwd=None):
+            if "clone" in cmd:
+                os.makedirs(cmd[-1], exist_ok=True)
+                return ""
+            if "log" in cmd:
+                if "mm/" in cmd:
+                    raise RuntimeError("git error")
+                return SAMPLE_LOG
+            return ""
+
+        with patch("src.fetcher.git._run_git", side_effect=mock_run_git):
+            results = await fetch_all_kernel_logs(str(tmp_path / "cache"))
+        assert results["mm"] == []
+        assert len(results["cxl"]) == 2

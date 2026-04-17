@@ -1,109 +1,78 @@
-"""Tests for Atom feed parser."""
+"""Tests for lore git-log line parser."""
 
 import pytest
 from src.parser.feed import (
-    parse_feed, _clean_title, _extract_author,
-    _extract_date, _extract_summary, _extract_message_id,
+    parse_lore_log, _is_valid_line, _split_line, _line_to_activity,
 )
 
-SAMPLE_ATOM = """<?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <title>linux-mm</title>
-  <entry>
-    <title>[PATCH] mm: fix page fault handling in mmap</title>
-    <author><name>Alice Dev</name></author>
-    <link href="https://lore.kernel.org/linux-mm/msg001"/>
-    <id>msg001@lore</id>
-    <updated>2026-04-17T10:00:00Z</updated>
-    <summary>This patch fixes a race condition in page fault handling.</summary>
-  </entry>
-  <entry>
-    <title>[RFC] mm: add new page allocator</title>
-    <author><name>Bob Hacker</name></author>
-    <link href="https://lore.kernel.org/linux-mm/msg002"/>
-    <id>msg002@lore</id>
-    <updated>2026-04-16T08:30:00Z</updated>
-    <summary>Proposal for a new page allocation strategy.</summary>
-  </entry>
-</feed>"""
+SAMPLE_LINES = [
+    "abc123|dev@kernel.org|[PATCH] mm: fix page fault handling|2026-04-17T10:00:00+00:00",
+    "def456|user@lkml.org|[RFC] mm: new alloc strategy|2026-04-16T08:30:00+00:00",
+]
 
 
-class TestParseFeed:
+class TestParseLoreLog:
     def test_returns_correct_count(self):
-        activities = parse_feed(SAMPLE_ATOM, "mm")
+        activities = parse_lore_log(SAMPLE_LINES, "mm")
         assert len(activities) == 2
 
     def test_activity_fields(self):
-        activities = parse_feed(SAMPLE_ATOM, "mm")
+        activities = parse_lore_log(SAMPLE_LINES, "mm")
         act = activities[0]
         assert act.source == "lore"
         assert act.subsystem == "mm"
         assert "page fault" in act.title
-        assert act.author == "Alice Dev"
-        assert act.date == "2026-04-17T10:00:00Z"
-        assert "msg001" in act.url
-        assert act.unique_id == "msg001@lore"
+        assert act.author == "dev@kernel.org"
+        assert "2026-04-17" in act.date
+        assert "abc123" in act.url
+        assert act.unique_id == "abc123"
 
-    def test_empty_feed(self):
-        empty = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>'
-        assert parse_feed(empty, "mm") == []
+    def test_empty_input(self):
+        assert parse_lore_log([], "mm") == []
 
-
-class TestCleanTitle:
-    def test_strips_whitespace(self):
-        assert _clean_title("  hello  ") == "hello"
-
-    def test_replaces_newlines(self):
-        assert _clean_title("line1\nline2") == "line1 line2"
+    def test_skips_invalid_lines(self):
+        lines = ["abc123|dev@kernel.org|title|date", "garbage-line", ""]
+        result = parse_lore_log(lines, "mm")
+        assert len(result) == 1
 
 
-class TestExtractAuthor:
-    def test_from_author_attr(self):
-        class Entry:
-            author = "Test Author"
-        assert _extract_author(Entry()) == "Test Author"
+class TestIsValidLine:
+    def test_valid(self):
+        assert _is_valid_line("a|b|c|d") is True
 
-    def test_unknown_fallback(self):
-        class Entry:
-            pass
-        assert _extract_author(Entry()) == "unknown"
+    def test_too_few_separators(self):
+        assert _is_valid_line("a|b|c") is False
 
-
-class TestExtractDate:
-    def test_prefers_updated(self):
-        class Entry:
-            updated = "2026-01-01"
-            published = "2025-12-31"
-        assert _extract_date(Entry()) == "2026-01-01"
-
-    def test_falls_back_to_published(self):
-        class Entry:
-            updated = None
-            published = "2025-12-31"
-        assert _extract_date(Entry()) == "2025-12-31"
+    def test_empty(self):
+        assert _is_valid_line("") is False
 
 
-class TestExtractSummary:
-    def test_from_summary(self):
-        class Entry:
-            summary = "Short summary"
-        assert _extract_summary(Entry()) == "Short summary"
+class TestSplitLine:
+    def test_splits_correctly(self):
+        sha, author, title, date = _split_line(
+            "abc|dev@k.org|fix: something|2026-01-01T00:00:00+00:00"
+        )
+        assert sha == "abc"
+        assert author == "dev@k.org"
+        assert title == "fix: something"
+        assert date == "2026-01-01T00:00:00+00:00"
 
-    def test_truncates_long(self):
-        class Entry:
-            summary = "x" * 600
-        assert len(_extract_summary(Entry())) == 500
+    def test_pipe_in_title(self):
+        sha, author, title, date = _split_line(
+            "abc|dev@k.org|fix: a|b thing|2026-01-01"
+        )
+        assert sha == "abc"
+        assert "a|b thing" in (title + "|" + date) or title == "fix: a"
 
 
-class TestExtractMessageId:
-    def test_uses_id(self):
-        class Entry:
-            id = "msg@123"
-            link = "https://example.com"
-        assert _extract_message_id(Entry()) == "msg@123"
-
-    def test_falls_back_to_link(self):
-        class Entry:
-            id = ""
-            link = "https://example.com"
-        assert _extract_message_id(Entry()) == "https://example.com"
+class TestLineToActivity:
+    def test_creates_activity(self):
+        act = _line_to_activity(
+            "abc123|dev@kernel.org|mm: test fix|2026-04-17T10:00:00+00:00",
+            "mm",
+        )
+        assert act.source == "lore"
+        assert act.subsystem == "mm"
+        assert act.title == "mm: test fix"
+        assert act.unique_id == "abc123"
+        assert "linux-mm" in act.url

@@ -6,7 +6,7 @@ from unittest.mock import patch, AsyncMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.api.routes import router, DB_PATH
+from src.api.routes import router
 from src.store.db import init_db, insert_many, Activity, connect
 
 
@@ -25,7 +25,7 @@ def app_client(tmp_path):
                  url="https://lore/2", unique_id="lore-cxl-1"),
         Activity(source="git", subsystem="mm", title="mm: fix alloc",
                  author="carol", date="2026-04-15T12:00:00Z",
-                 url="https://github/1", unique_id="sha-mm-1"),
+                 url="https://git.kernel.org/1", unique_id="sha-mm-1"),
     ])
     conn.close()
 
