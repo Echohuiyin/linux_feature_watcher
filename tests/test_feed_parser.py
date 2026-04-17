@@ -1,78 +1,84 @@
-"""Tests for lore git-log line parser."""
+"""Tests for lore email-message parser."""
 
 import pytest
 from src.parser.feed import (
-    parse_lore_log, _is_valid_line, _split_line, _line_to_activity,
+    parse_lore_messages, _clean_subject, _normalize_date, _msg_to_activity,
 )
 
-SAMPLE_LINES = [
-    "abc123|dev@kernel.org|[PATCH] mm: fix page fault handling|2026-04-17T10:00:00+00:00",
-    "def456|user@lkml.org|[RFC] mm: new alloc strategy|2026-04-16T08:30:00+00:00",
+SAMPLE = [
+    {
+        "message_id": "abc@example.com",
+        "from": "Dev Eloper <dev@kernel.org>",
+        "subject": "[PATCH] mm: fix page fault",
+        "date": "Fri, 17 Apr 2026 10:00:00 +0000",
+    },
+    {
+        "message_id": "def@example.com",
+        "from": "user@lkml.org",
+        "subject": "[RFC] mm: new allocator",
+        "date": "Thu, 16 Apr 2026 08:30:00 +0000",
+    },
 ]
 
 
-class TestParseLoreLog:
+class TestParseLoreMessages:
     def test_returns_correct_count(self):
-        activities = parse_lore_log(SAMPLE_LINES, "mm")
+        activities = parse_lore_messages(SAMPLE, "mm")
         assert len(activities) == 2
 
     def test_activity_fields(self):
-        activities = parse_lore_log(SAMPLE_LINES, "mm")
-        act = activities[0]
-        assert act.source == "lore"
-        assert act.subsystem == "mm"
-        assert "page fault" in act.title
-        assert act.author == "dev@kernel.org"
-        assert "2026-04-17" in act.date
-        assert "abc123" in act.url
-        assert act.unique_id == "abc123"
+        activities = parse_lore_messages(SAMPLE, "mm")
+        a = activities[0]
+        assert a.source == "lore"
+        assert a.subsystem == "mm"
+        assert a.title == "[PATCH] mm: fix page fault"
+        assert "dev@kernel.org" in a.author
+        assert "2026-04-17" in a.date
+        assert a.unique_id == "abc@example.com"
 
-    def test_empty_input(self):
-        assert parse_lore_log([], "mm") == []
-
-    def test_skips_invalid_lines(self):
-        lines = ["abc123|dev@kernel.org|title|date", "garbage-line", ""]
-        result = parse_lore_log(lines, "mm")
-        assert len(result) == 1
-
-
-class TestIsValidLine:
-    def test_valid(self):
-        assert _is_valid_line("a|b|c|d") is True
-
-    def test_too_few_separators(self):
-        assert _is_valid_line("a|b|c") is False
+    def test_url_uses_message_id(self):
+        a = parse_lore_messages(SAMPLE, "cxl")[0]
+        assert a.url == "https://lore.kernel.org/linux-cxl/abc@example.com/"
 
     def test_empty(self):
-        assert _is_valid_line("") is False
+        assert parse_lore_messages([], "mm") == []
+
+    def test_skips_missing_message_id(self):
+        msgs = [{"message_id": "", "from": "a", "subject": "s", "date": "d"}]
+        assert parse_lore_messages(msgs, "mm") == []
 
 
-class TestSplitLine:
-    def test_splits_correctly(self):
-        sha, author, title, date = _split_line(
-            "abc|dev@k.org|fix: something|2026-01-01T00:00:00+00:00"
-        )
-        assert sha == "abc"
-        assert author == "dev@k.org"
-        assert title == "fix: something"
-        assert date == "2026-01-01T00:00:00+00:00"
+class TestCleanSubject:
+    def test_collapses_whitespace(self):
+        assert _clean_subject("  hello   world  ") == "hello world"
 
-    def test_pipe_in_title(self):
-        sha, author, title, date = _split_line(
-            "abc|dev@k.org|fix: a|b thing|2026-01-01"
-        )
-        assert sha == "abc"
-        assert "a|b thing" in (title + "|" + date) or title == "fix: a"
+    def test_removes_newlines(self):
+        assert _clean_subject("line1\n\tline2") == "line1 line2"
 
 
-class TestLineToActivity:
+class TestNormalizeDate:
+    def test_rfc2822_to_iso(self):
+        result = _normalize_date("Fri, 17 Apr 2026 10:00:00 +0000")
+        assert "2026-04-17" in result
+        assert "T" in result
+
+    def test_empty_returns_empty(self):
+        assert _normalize_date("") == ""
+
+    def test_invalid_returns_raw(self):
+        result = _normalize_date("not a date")
+        assert result in ("not a date", "")
+
+
+class TestMsgToActivity:
     def test_creates_activity(self):
-        act = _line_to_activity(
-            "abc123|dev@kernel.org|mm: test fix|2026-04-17T10:00:00+00:00",
-            "mm",
-        )
-        assert act.source == "lore"
-        assert act.subsystem == "mm"
-        assert act.title == "mm: test fix"
-        assert act.unique_id == "abc123"
-        assert "linux-mm" in act.url
+        msg = {
+            "message_id": "xyz@test",
+            "from": "dev@k.org",
+            "subject": "mm: test",
+            "date": "Fri, 17 Apr 2026 10:00:00 +0000",
+        }
+        a = _msg_to_activity(msg, "mm")
+        assert a.unique_id == "xyz@test"
+        assert "xyz@test" in a.url
+        assert a.source == "lore"

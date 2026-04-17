@@ -4,6 +4,10 @@ lore.kernel.org uses Anubis bot protection on its web interface, so we
 use the underlying public-inbox git repos instead. Each list is sharded
 into repos numbered 0, 1, 2, ... with the highest shard holding the
 most recent messages.
+
+In public-inbox format, each commit's tree contains a single `m` blob
+with the full raw email. We extract Message-ID, From, Subject, and Date
+from the email headers to build proper lore.kernel.org URLs.
 """
 
 import asyncio
@@ -18,11 +22,11 @@ LORE_REPOS = {
     "cxl": "https://lore.kernel.org/linux-cxl/{shard}",
 }
 
-GIT_LOG_FMT = "%H|%ae|%s|%aI"
 DEFAULT_DEPTH = 50
 MAX_RETRIES = 3
 RETRY_DELAY = 2
 GIT_TIMEOUT = 60
+HEADER_READ_BYTES = 4096
 
 
 async def _run_git(
@@ -42,11 +46,10 @@ async def _run_git(
         raise RuntimeError(f"git timed out after {timeout}s: {' '.join(cmd)}")
     if proc.returncode != 0:
         raise RuntimeError(f"git failed: {stderr.decode().strip()}")
-    return stdout.decode()
+    return stdout.decode(errors="replace")
 
 
 async def _find_latest_shard(base_url: str) -> int:
-    """Probe shards 0..9 to find the highest available one."""
     latest = -1
     for shard in range(10):
         url = base_url.format(shard=shard)
@@ -86,7 +89,6 @@ async def _clone_or_fetch(repo_url: str, local_path: str, depth: int):
 async def _try_shards_descending(base_url: str, top_shard: int,
                                   cache_dir: str, subsystem: str,
                                   depth: int) -> str:
-    """Try cloning from the highest shard downward until one succeeds."""
     for shard in range(top_shard, -1, -1):
         repo_url = base_url.format(shard=shard)
         local_path = os.path.join(cache_dir, f"{subsystem}_{shard}.git")
@@ -99,12 +101,52 @@ async def _try_shards_descending(base_url: str, top_shard: int,
     raise RuntimeError(f"All shards failed for {subsystem}")
 
 
-async def fetch_lore_log(
+def parse_email_headers(text: str) -> dict:
+    """Parse email headers into a dict of {lowercase_key: value}."""
+    headers = {}
+    for raw_line in text.split("\n"):
+        if raw_line == "":
+            break
+        if raw_line[0:1].isspace():
+            continue
+        key, sep, val = raw_line.partition(":")
+        if not sep:
+            continue
+        k = key.strip().lower()
+        if k and k not in headers:
+            headers[k] = val.strip()
+    return headers
+
+
+def clean_message_id(mid: str) -> str:
+    """Strip angle brackets from a Message-ID header value."""
+    mid = mid.strip()
+    if mid.startswith("<") and mid.endswith(">"):
+        mid = mid[1:-1]
+    return mid
+
+
+async def _get_recent_shas(local_path: str, depth: int) -> list[str]:
+    output = await _run_git(
+        ["git", "log", "--format=%H", f"-{depth}"], cwd=local_path,
+    )
+    return [s for s in output.strip().splitlines() if s]
+
+
+async def _read_headers(local_path: str, sha: str) -> dict:
+    """Read the first HEADER_READ_BYTES of the 'm' blob and parse headers."""
+    text = await _run_git(
+        ["git", "show", f"{sha}:m"], cwd=local_path,
+    )
+    return parse_email_headers(text[:HEADER_READ_BYTES])
+
+
+async def fetch_lore_messages(
     subsystem: str,
     cache_dir: str = ".cache/lore",
     depth: int = DEFAULT_DEPTH,
-) -> list[str]:
-    """Fetch recent mailing list entries as git-log lines."""
+) -> list[dict]:
+    """Fetch recent lore messages as dicts with message-id, from, subject, date."""
     if subsystem not in LORE_REPOS:
         raise ValueError(f"Unknown subsystem: {subsystem}")
 
@@ -114,22 +156,34 @@ async def fetch_lore_log(
         base_url, top_shard, cache_dir, subsystem, depth
     )
 
-    output = await _run_git([
-        "git", "log", f"--format={GIT_LOG_FMT}", f"-{depth}",
-    ], cwd=local_path)
+    shas = await _get_recent_shas(local_path, depth)
+    results = []
+    for sha in shas:
+        try:
+            headers = await _read_headers(local_path, sha)
+            mid = clean_message_id(headers.get("message-id", ""))
+            if not mid:
+                continue
+            results.append({
+                "message_id": mid,
+                "from": headers.get("from", ""),
+                "subject": headers.get("subject", ""),
+                "date": headers.get("date", ""),
+            })
+        except Exception:
+            logger.debug("Failed to read %s", sha, exc_info=True)
+    return results
 
-    return [line for line in output.strip().splitlines() if line]
 
-
-async def fetch_all_lore_logs(
+async def fetch_all_lore_messages(
     cache_dir: str = ".cache/lore",
     depth: int = DEFAULT_DEPTH,
-) -> dict[str, list[str]]:
-    """Fetch logs for all tracked subsystems. Returns {subsystem: [lines]}."""
+) -> dict[str, list[dict]]:
+    """Fetch messages for all tracked subsystems."""
     results = {}
     for subsystem in LORE_REPOS:
         try:
-            results[subsystem] = await fetch_lore_log(
+            results[subsystem] = await fetch_lore_messages(
                 subsystem, cache_dir, depth
             )
         except Exception:

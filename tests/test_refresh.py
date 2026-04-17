@@ -6,8 +6,13 @@ from unittest.mock import AsyncMock, patch
 from src.api.refresh import refresh_all, _refresh_lore, _refresh_kernel
 from src.store.db import connect, init_db, count_activities
 
-SAMPLE_LORE_LINES = [
-    "abc111|dev@kernel.org|[PATCH] mm: fix|2026-04-17T00:00:00+00:00",
+SAMPLE_LORE_MSGS = [
+    {
+        "message_id": "abc@test",
+        "from": "dev@kernel.org",
+        "subject": "[PATCH] mm: fix",
+        "date": "Fri, 17 Apr 2026 10:00:00 +0000",
+    }
 ]
 
 SAMPLE_KERNEL_LINES = [
@@ -17,13 +22,13 @@ SAMPLE_KERNEL_LINES = [
 
 @pytest.mark.asyncio(loop_scope="function")
 class TestRefreshLore:
-    async def test_inserts_from_logs(self, tmp_path):
+    async def test_inserts_from_messages(self, tmp_path):
         db_path = str(tmp_path / "test.db")
         conn = connect(db_path)
         init_db(conn)
 
-        with patch("src.api.refresh.fetch_all_lore_logs",
-                    AsyncMock(return_value={"mm": SAMPLE_LORE_LINES})):
+        with patch("src.api.refresh.fetch_all_lore_messages",
+                    AsyncMock(return_value={"mm": SAMPLE_LORE_MSGS})):
             count = await _refresh_lore(conn)
 
         assert count == 1
@@ -52,8 +57,8 @@ class TestRefreshAll:
     async def test_full_pipeline(self, tmp_path):
         db_path = str(tmp_path / "test.db")
 
-        with patch("src.api.refresh.fetch_all_lore_logs",
-                    AsyncMock(return_value={"mm": SAMPLE_LORE_LINES})), \
+        with patch("src.api.refresh.fetch_all_lore_messages",
+                    AsyncMock(return_value={"mm": SAMPLE_LORE_MSGS})), \
              patch("src.api.refresh.fetch_all_kernel_logs",
                     AsyncMock(return_value={"cxl": SAMPLE_KERNEL_LINES})):
             count = await refresh_all(db_path)
@@ -67,7 +72,7 @@ class TestRefreshAll:
     async def test_continues_when_lore_fails(self, tmp_path):
         db_path = str(tmp_path / "test.db")
 
-        with patch("src.api.refresh.fetch_all_lore_logs",
+        with patch("src.api.refresh.fetch_all_lore_messages",
                     AsyncMock(side_effect=RuntimeError("network"))), \
              patch("src.api.refresh.fetch_all_kernel_logs",
                     AsyncMock(return_value={"mm": SAMPLE_KERNEL_LINES})):

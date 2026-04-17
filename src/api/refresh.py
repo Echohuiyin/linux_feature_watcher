@@ -2,9 +2,9 @@
 
 import logging
 
-from src.fetcher.lore import fetch_all_lore_logs
+from src.fetcher.lore import fetch_all_lore_messages
 from src.fetcher.git import fetch_all_kernel_logs
-from src.parser.feed import parse_lore_log
+from src.parser.feed import parse_lore_messages
 from src.parser.commit import parse_kernel_log
 from src.store.db import connect, init_db, insert_many
 
@@ -26,10 +26,10 @@ async def refresh_all(db_path: str = "tracker.db") -> int:
 
 async def _refresh_lore(conn) -> int:
     try:
-        logs = await fetch_all_lore_logs()
+        messages = await fetch_all_lore_messages()
         count = 0
-        for subsystem, lines in logs.items():
-            activities = parse_lore_log(lines, subsystem)
+        for subsystem, msgs in messages.items():
+            activities = parse_lore_messages(msgs, subsystem)
             count += insert_many(conn, activities)
         return count
     except Exception:

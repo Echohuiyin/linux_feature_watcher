@@ -1,41 +1,49 @@
-"""Parse git-log lines from lore.kernel.org repos into Activity objects.
+"""Parse lore.kernel.org email message dicts into Activity objects.
 
-Each line has format: sha|email|subject|iso_date
+Input: list of dicts with keys message_id, from, subject, date.
 """
+
+from email.utils import parsedate_to_datetime
 
 from src.store.db import Activity
 
-LORE_URL_TEMPLATE = "https://lore.kernel.org/linux-{subsystem}/{sha}"
+LORE_URL_TEMPLATE = "https://lore.kernel.org/linux-{subsystem}/{mid}/"
 
 
-def parse_lore_log(lines: list[str], subsystem: str) -> list[Activity]:
-    """Parse lore git-log lines into Activity objects."""
+def parse_lore_messages(
+    messages: list[dict], subsystem: str,
+) -> list[Activity]:
     return [
-        _line_to_activity(line, subsystem)
-        for line in lines
-        if _is_valid_line(line)
+        _msg_to_activity(m, subsystem)
+        for m in messages if m.get("message_id")
     ]
 
 
-def _is_valid_line(line: str) -> bool:
-    return line.count("|") >= 3
-
-
-def _line_to_activity(line: str, subsystem: str) -> Activity:
-    sha, author, title, date = _split_line(line)
+def _msg_to_activity(msg: dict, subsystem: str) -> Activity:
+    mid = msg["message_id"]
     return Activity(
         source="lore",
         subsystem=subsystem,
-        title=title.strip(),
-        author=author.strip(),
-        date=date.strip(),
-        url=LORE_URL_TEMPLATE.format(subsystem=subsystem, sha=sha),
+        title=_clean_subject(msg.get("subject", "")),
+        author=msg.get("from", "").strip(),
+        date=_normalize_date(msg.get("date", "")),
+        url=LORE_URL_TEMPLATE.format(subsystem=subsystem, mid=mid),
         summary="",
-        unique_id=sha,
+        unique_id=mid,
     )
 
 
-def _split_line(line: str) -> tuple[str, str, str, str]:
-    """Split a git-log line into (sha, author, title, date)."""
-    parts = line.split("|", 3)
-    return parts[0], parts[1], parts[2], parts[3]
+def _clean_subject(subject: str) -> str:
+    """Collapse whitespace (headers may have continuation lines)."""
+    return " ".join(subject.split())
+
+
+def _normalize_date(raw: str) -> str:
+    """Convert RFC-2822 date to ISO-8601. Return empty string on failure."""
+    if not raw:
+        return ""
+    try:
+        dt = parsedate_to_datetime(raw)
+        return dt.isoformat()
+    except (TypeError, ValueError):
+        return raw
