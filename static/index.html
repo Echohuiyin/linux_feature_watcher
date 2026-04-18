@@ -57,6 +57,7 @@
     .tag-cxl { background: rgba(228,132,94,0.15); color: var(--cxl); }
     .tag-lore { background: rgba(180,142,218,0.15); color: var(--lore); }
     .tag-git { background: rgba(108,140,255,0.15); color: var(--git); }
+    .tag-heat { background: rgba(255,200,120,0.12); color: #e8c080; font-weight: 600; }
 
     .feed { display: flex; flex-direction: column; gap: 0; }
     .feed-item {
@@ -89,7 +90,11 @@
   <header>
     <h1>Kernel Tracker <span>MM / CXL</span></h1>
     <div class="controls">
-      <input type="search" id="searchQ" placeholder="Search title / author…" autocomplete="off">
+      <select id="viewMode">
+        <option value="activities">Activities</option>
+        <option value="topics">Topics</option>
+      </select>
+      <input type="search" id="searchQ" placeholder="模糊搜索标题 / 作者 / 摘要…" autocomplete="off">
       <select id="filterSub">
         <option value="">All Subsystems</option>
         <option value="mm">mm</option>
@@ -124,6 +129,7 @@ const $status = document.getElementById('status');
 const $filterSub = document.getElementById('filterSub');
 const $filterSrc = document.getElementById('filterSrc');
 const $refreshBtn = document.getElementById('refreshBtn');
+const $viewMode = document.getElementById('viewMode');
 
 const $searchQ = document.getElementById('searchQ');
 
@@ -151,6 +157,7 @@ function tagHTML(label, cls) {
 }
 
 async function loadActivities() {
+  if ($viewMode.value === 'topics') return loadTopics();
   try {
     const res = await fetch('/api/activities?' + qs());
     const data = await res.json();
@@ -161,6 +168,22 @@ async function loadActivities() {
   }
 }
 
+async function loadTopics() {
+  try {
+    const p = new URLSearchParams();
+    if ($filterSub.value) p.set('subsystem', $filterSub.value);
+    const sq = $searchQ.value.trim();
+    if (sq) p.set('q', sq);
+    p.set('limit', PAGE_SIZE);
+    p.set('offset', currentOffset);
+    const data = await fetch('/api/topics?' + p.toString()).then(r => r.json());
+    renderTopicFeed(data.items || []);
+    renderPagination(data.total || 0);
+  } catch {
+    $feed.innerHTML = '<div class="empty">Failed to load topics.</div>';
+  }
+}
+
 function renderFeed(items) {
   if (!items.length) { $feed.innerHTML = '<div class="empty">No activities found.</div>'; return; }
   $feed.innerHTML = items.map(a => `
@@ -168,11 +191,27 @@ function renderFeed(items) {
       <div class="meta">
         ${tagHTML(a.subsystem, 'tag-' + a.subsystem)}
         ${tagHTML(a.source, 'tag-' + a.source)}
+        ${Number(a.topic_heat || 0) > 0 ? tagHTML('讨论热度 ' + Number(a.topic_heat).toFixed(1), 'tag-heat') : ''}
         <span>${a.author}</span>
         <span>${formatDate(a.date)}</span>
       </div>
       <div class="title"><a href="${a.url}" target="_blank" rel="noopener">${escHtml(a.title)}</a></div>
       ${a.summary ? `<div class="summary">${escHtml(a.summary)}</div>` : ''}
+    </div>`).join('');
+}
+
+function renderTopicFeed(items) {
+  if (!items.length) { $feed.innerHTML = '<div class="empty">No topics found.</div>'; return; }
+  $feed.innerHTML = items.map(t => `
+    <div class="feed-item">
+      <div class="meta">
+        ${tagHTML(t.subsystem, 'tag-' + t.subsystem)}
+        ${tagHTML(t.status || 'open', 'tag-git')}
+        ${tagHTML('讨论热度 ' + Number(t.heat_score || 0).toFixed(1), 'tag-heat')}
+        <span>进展 ${Number(t.progress_score || 0).toFixed(1)}</span>
+      </div>
+      <div class="title">${escHtml(t.title || '')}</div>
+      ${t.summary ? `<div class="summary">${escHtml(t.summary)}</div>` : ''}
     </div>`).join('');
 }
 
@@ -241,6 +280,7 @@ function onSearchInput() {
   searchTimer = setTimeout(() => { currentOffset = 0; loadActivities(); }, 280);
 }
 $filterSub.onchange = $filterSrc.onchange = () => { currentOffset = 0; loadActivities(); };
+$viewMode.onchange = () => { currentOffset = 0; loadActivities(); };
 $searchQ.addEventListener('input', onSearchInput);
 $searchQ.addEventListener('search', () => { currentOffset = 0; loadActivities(); });
 $refreshBtn.onclick = doRefresh;

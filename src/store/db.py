@@ -16,6 +16,7 @@ class Activity:
     url: str
     summary: str = ""
     unique_id: str = ""  # message_id or commit sha
+    topic_heat: float = 0.0  # max linked topic heat_score (search / display)
     id: Optional[int] = None
 
 
@@ -72,6 +73,9 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA)
     conn.commit()
     _ensure_fts(conn)
+    from src.store.topics import init_topic_db
+
+    init_topic_db(conn)
 
 
 def _fts_table_sql(conn: sqlite3.Connection) -> Optional[str]:
@@ -105,17 +109,165 @@ def _ensure_fts(conn: sqlite3.Connection) -> None:
 
 
 
+def _fts_token_clause(token: str) -> str:
+    """One token: exact phrase OR prefix (fuzzy stem) for Latin tokens; CJK exact only."""
+    esc = token.replace('"', '""')
+    if len(token) < 2:
+        return f'"{esc}"'
+    if re.match(r"^[\u4e00-\u9fff]+$", token):
+        return f'"{esc}"'
+    return f'("{esc}" OR {esc}*)'
+
+
 def fts_match_expression(user_query: str) -> Optional[str]:
-    """Build an FTS5 MATCH string from free text; None if nothing to search."""
-    cleaned = re.sub(r'[^\w\s\u4e00-\u9fff.-]', ' ', user_query, flags=re.UNICODE)
+    """Build an FTS5 MATCH string: fuzzy per token (prefix), combined with AND."""
+    cleaned = re.sub(r"[^\w\s\u4e00-\u9fff.-]", " ", user_query, flags=re.UNICODE)
     parts = [p for p in cleaned.split() if p]
     if not parts:
         return None
-    escaped = []
-    for p in parts:
-        p = p.replace('"', '""')
-        escaped.append(f'"{p}"')
-    return " AND ".join(escaped)
+    return " AND ".join(_fts_token_clause(p) for p in parts)
+
+
+def _topic_heat_join_sql() -> str:
+    return """
+    LEFT JOIN (
+      SELECT te.activity_id AS _aid, MAX(t.heat_score) AS topic_heat
+      FROM topic_events te
+      JOIN topics t ON t.id = te.topic_id
+      GROUP BY te.activity_id
+    ) th ON th._aid = a.id
+    """
+
+
+def _activity_from_search_row(row: sqlite3.Row) -> Activity:
+    d = dict(row)
+    d.pop("_rank", None)
+    if "topic_heat" not in d:
+        d["topic_heat"] = 0.0
+    keys = {f.name for f in Activity.__dataclass_fields__.values()}
+    return Activity(**{k: d[k] for k in keys if k in d})
+
+
+def _like_token_clauses(user_query: str) -> tuple[list[str], list]:
+    """Substring match per token (case-insensitive), all tokens must match."""
+    cleaned = re.sub(r"[^\w\s\u4e00-\u9fff.-]", " ", user_query, flags=re.UNICODE)
+    tokens = [t.lower() for t in cleaned.split() if t]
+    if not tokens:
+        return [], []
+    clauses, params = [], []
+    for tok in tokens:
+        pat = f"%{tok}%"
+        clauses.append(
+            "(LOWER(a.title) LIKE ? OR LOWER(a.author) LIKE ? OR LOWER(a.summary) LIKE ?)"
+        )
+        params.extend([pat, pat, pat])
+    return clauses, params
+
+
+def _search_activities_fts(
+    conn: sqlite3.Connection,
+    fts_query: str,
+    subsystem: Optional[str] = None,
+    source: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Activity]:
+    heat_sql = _topic_heat_join_sql()
+    clauses = ["activities_fts MATCH ?"]
+    params: list = [fts_query]
+    if subsystem:
+        clauses.append("a.subsystem = ?")
+        params.append(subsystem)
+    if source:
+        clauses.append("a.source = ?")
+        params.append(source)
+    where = "WHERE " + " AND ".join(clauses)
+    sql = (
+        f"SELECT a.*, COALESCE(th.topic_heat, 0) AS topic_heat, "
+        f"bm25(activities_fts) AS _rank "
+        f"FROM activities a "
+        f"INNER JOIN activities_fts ON activities_fts.rowid = a.id "
+        f"{heat_sql} "
+        f"{where} "
+        f"ORDER BY _rank ASC, COALESCE(th.topic_heat, 0) DESC, a.date DESC "
+        f"LIMIT ? OFFSET ?"
+    )
+    params.extend([limit, offset])
+    rows = conn.execute(sql, params).fetchall()
+    return [_activity_from_search_row(r) for r in rows]
+
+
+def _count_activities_fts(
+    conn: sqlite3.Connection,
+    fts_query: str,
+    subsystem: Optional[str] = None,
+    source: Optional[str] = None,
+) -> int:
+    clauses = ["a.id IN (SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?)"]
+    params: list = [fts_query]
+    if subsystem:
+        clauses.append("a.subsystem = ?")
+        params.append(subsystem)
+    if source:
+        clauses.append("a.source = ?")
+        params.append(source)
+    where = "WHERE " + " AND ".join(clauses)
+    sql = f"SELECT COUNT(*) FROM activities a {where}"
+    return conn.execute(sql, params).fetchone()[0]
+
+
+def _search_activities_like(
+    conn: sqlite3.Connection,
+    user_query: str,
+    subsystem: Optional[str] = None,
+    source: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Activity]:
+    like_clauses, like_params = _like_token_clauses(user_query)
+    if not like_clauses:
+        return []
+    heat_sql = _topic_heat_join_sql()
+    clauses = ["(" + " AND ".join(like_clauses) + ")"]
+    params: list = list(like_params)
+    if subsystem:
+        clauses.append("a.subsystem = ?")
+        params.append(subsystem)
+    if source:
+        clauses.append("a.source = ?")
+        params.append(source)
+    where = "WHERE " + " AND ".join(clauses)
+    sql = (
+        f"SELECT a.*, COALESCE(th.topic_heat, 0) AS topic_heat "
+        f"FROM activities a {heat_sql} {where} "
+        f"ORDER BY COALESCE(th.topic_heat, 0) DESC, a.date DESC "
+        f"LIMIT ? OFFSET ?"
+    )
+    params.extend([limit, offset])
+    rows = conn.execute(sql, params).fetchall()
+    return [_activity_from_search_row(r) for r in rows]
+
+
+def _count_activities_like(
+    conn: sqlite3.Connection,
+    user_query: str,
+    subsystem: Optional[str] = None,
+    source: Optional[str] = None,
+) -> int:
+    like_clauses, like_params = _like_token_clauses(user_query)
+    if not like_clauses:
+        return 0
+    clauses = ["(" + " AND ".join(like_clauses) + ")"]
+    params: list = list(like_params)
+    if subsystem:
+        clauses.append("a.subsystem = ?")
+        params.append(subsystem)
+    if source:
+        clauses.append("a.source = ?")
+        params.append(source)
+    where = "WHERE " + " AND ".join(clauses)
+    sql = f"SELECT COUNT(*) FROM activities a {where}"
+    return conn.execute(sql, params).fetchone()[0]
 
 
 def insert_activity(conn: sqlite3.Connection, act: Activity) -> bool:
@@ -182,48 +334,37 @@ def query_activities(
 
 def search_activities(
     conn: sqlite3.Connection,
-    fts_query: str,
+    user_query: str,
     subsystem: Optional[str] = None,
     source: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[Activity]:
-    """Full-text search on title, author, summary via FTS5."""
-    clauses = ["a.id IN (SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?)"]
-    params: list = [fts_query]
-    if subsystem:
-        clauses.append("a.subsystem = ?")
-        params.append(subsystem)
-    if source:
-        clauses.append("a.source = ?")
-        params.append(source)
-    where = "WHERE " + " AND ".join(clauses)
-    sql = (
-        f"SELECT a.* FROM activities a {where} "
-        f"ORDER BY a.date DESC LIMIT ? OFFSET ?"
-    )
-    params.extend([limit, offset])
-    rows = conn.execute(sql, params).fetchall()
-    return [Activity(**dict(row)) for row in rows]
+    """Fuzzy search: FTS5 (prefix + bm25 + topic heat), else LIKE substring per token."""
+    fts = fts_match_expression(user_query)
+    if fts:
+        out = _search_activities_fts(conn, fts, subsystem, source, limit, offset)
+        if out:
+            return out
+    if user_query.strip():
+        return _search_activities_like(conn, user_query, subsystem, source, limit, offset)
+    return []
 
 
 def count_search_activities(
     conn: sqlite3.Connection,
-    fts_query: str,
+    user_query: str,
     subsystem: Optional[str] = None,
     source: Optional[str] = None,
 ) -> int:
-    clauses = ["a.id IN (SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?)"]
-    params: list = [fts_query]
-    if subsystem:
-        clauses.append("a.subsystem = ?")
-        params.append(subsystem)
-    if source:
-        clauses.append("a.source = ?")
-        params.append(source)
-    where = "WHERE " + " AND ".join(clauses)
-    sql = f"SELECT COUNT(*) FROM activities a {where}"
-    return conn.execute(sql, params).fetchone()[0]
+    fts = fts_match_expression(user_query)
+    if fts:
+        n = _count_activities_fts(conn, fts, subsystem, source)
+        if n:
+            return n
+    if user_query.strip():
+        return _count_activities_like(conn, user_query, subsystem, source)
+    return 0
 
 
 def count_activities(

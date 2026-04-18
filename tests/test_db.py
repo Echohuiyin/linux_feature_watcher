@@ -165,7 +165,9 @@ class TestGetStats:
 
 class TestFtsSearch:
     def test_fts_match_expression(self):
-        assert fts_match_expression("hello world") == '"hello" AND "world"'
+        assert fts_match_expression("hello world") == (
+            '("hello" OR hello*) AND ("world" OR world*)'
+        )
         assert fts_match_expression('say "hi"') is not None
         assert fts_match_expression("   ") is None
 
@@ -174,20 +176,33 @@ class TestFtsSearch:
             _make_activity(unique_id="a1", title="unique elephant patch"),
             _make_activity(unique_id="a2", title="other work"),
         ])
-        q = fts_match_expression("elephant")
-        assert q is not None
-        results = search_activities(db, q)
+        results = search_activities(db, "elephant")
         assert len(results) == 1
         assert "elephant" in results[0].title
+
+    def test_search_prefix_fuzzy(self, db):
+        insert_many(db, [
+            _make_activity(unique_id="a1", title="unique elephants patch"),
+            _make_activity(unique_id="a2", title="other work"),
+        ])
+        results = search_activities(db, "elephant")
+        assert len(results) == 1
+        assert "elephants" in results[0].title
+
+    def test_search_like_fallback(self, db):
+        insert_many(db, [
+            _make_activity(unique_id="a1", title="weird_x_y_z_token"),
+            _make_activity(unique_id="a2", title="plain"),
+        ])
+        results = search_activities(db, "x_y_z")
+        assert len(results) == 1
 
     def test_search_respects_subsystem(self, db):
         insert_many(db, [
             _make_activity(unique_id="a1", title="mm shared keyword", subsystem="mm"),
             _make_activity(unique_id="a2", title="cxl shared keyword", subsystem="cxl"),
         ])
-        q = fts_match_expression("shared")
-        assert q is not None
-        mm_only = search_activities(db, q, subsystem="mm")
+        mm_only = search_activities(db, "shared", subsystem="mm")
         assert len(mm_only) == 1
         assert mm_only[0].subsystem == "mm"
 
@@ -196,5 +211,4 @@ class TestFtsSearch:
             _make_activity(unique_id="a1", title="alpha beta"),
             _make_activity(unique_id="a2", title="alpha gamma"),
         ])
-        q = fts_match_expression("alpha")
-        assert count_search_activities(db, q) == 2
+        assert count_search_activities(db, "alpha") == 2

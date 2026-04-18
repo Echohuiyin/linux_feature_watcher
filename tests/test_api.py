@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from src.api.routes import router
 from src.store.db import init_db, insert_many, Activity, connect
+from src.store.topics import ingest_git_topics
 
 
 @pytest.fixture
@@ -16,7 +17,7 @@ def app_client(tmp_path):
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     init_db(conn)
-    insert_many(conn, [
+    _, added = insert_many(conn, [
         Activity(source="lore", subsystem="mm", title="mm patch 1",
                  author="alice", date="2026-04-17T10:00:00Z",
                  url="https://lore/1", unique_id="lore-mm-1"),
@@ -27,6 +28,7 @@ def app_client(tmp_path):
                  author="carol", date="2026-04-15T12:00:00Z",
                  url="https://git.kernel.org/1", unique_id="sha-mm-1"),
     ])
+    ingest_git_topics(conn, "mm", [a for a in added if a.source == "git"])
     conn.close()
 
     app = FastAPI()
@@ -103,3 +105,49 @@ class TestRefresh:
             resp = app_client.post("/api/refresh")
         assert resp.status_code == 200
         assert resp.json()["inserted"] == 5
+
+
+class TestTopics:
+    def test_topics_list(self, app_client):
+        resp = app_client.get("/api/topics")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "items" in data
+
+    def test_topics_search_fuzzy(self, app_client):
+        resp = app_client.get("/api/topics?q=alloc")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] >= 1
+        assert any("alloc" in (t.get("title") or "").lower() for t in data["items"])
+
+    def test_topics_hot(self, app_client):
+        resp = app_client.get("/api/topics/hot?limit=5")
+        assert resp.status_code == 200
+        assert "items" in resp.json()
+
+    def test_topics_changed(self, app_client):
+        resp = app_client.get("/api/topics/changed?since=2000-01-01T00:00:00+00:00")
+        assert resp.status_code == 200
+        assert "items" in resp.json()
+
+
+class TestSubscriptions:
+    def test_create_and_list_subscription(self, app_client):
+        create = app_client.post("/api/subscriptions", json={
+            "name": "mm hot",
+            "subsystem": "mm",
+            "min_heat": 1,
+            "channel": "webhook",
+            "target": "https://example.com/hook",
+        })
+        assert create.status_code == 200
+        assert create.json()["item"]["name"] == "mm hot"
+        items = app_client.get("/api/subscriptions").json()["items"]
+        assert any(it["name"] == "mm hot" for it in items)
+
+    def test_build_digest(self, app_client):
+        created = app_client.post("/api/subscriptions", json={"name": "digest"}).json()["item"]
+        resp = app_client.post(f"/api/subscriptions/{created['id']}/digest?hours=24")
+        assert resp.status_code == 200
+        assert resp.json()["item"]["subscription_id"] == created["id"]

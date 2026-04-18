@@ -6,6 +6,8 @@ services:
     environment:
       TRACKER_DB_PATH: /data/tracker.db
       REFRESH_INTERVAL_MINUTES: "30"
+      # 国内网络可取消注释并按需调整（逗号分隔，覆盖内置 torvalds/linux 镜像列表）：
+      # KERNEL_GIT_MIRRORS: "https://mirrors.tuna.tsinghua.edu.cn/git/linux.git,https://github.com/torvalds/linux.git"
     volumes:
       - tracker-data:/data
       - tracker-cache:/app/.cache

@@ -169,6 +169,8 @@ async def fetch_lore_messages(
                 "from": headers.get("from", ""),
                 "subject": headers.get("subject", ""),
                 "date": headers.get("date", ""),
+                "in_reply_to": clean_message_id(headers.get("in-reply-to", "")),
+                "references": headers.get("references", ""),
             })
         except Exception:
             logger.debug("Failed to read %s", sha, exc_info=True)

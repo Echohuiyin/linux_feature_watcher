@@ -29,9 +29,10 @@ class TestRefreshLore:
 
         with patch("src.api.refresh.fetch_all_lore_messages",
                     AsyncMock(return_value={"mm": SAMPLE_LORE_MSGS})):
-            added = await _refresh_lore(conn)
+            added, changed_topics = await _refresh_lore(conn)
 
         assert len(added) == 1
+        assert changed_topics
         assert count_activities(conn) == 1
         conn.close()
 
@@ -45,9 +46,10 @@ class TestRefreshKernel:
 
         with patch("src.api.refresh.fetch_all_kernel_logs",
                     AsyncMock(return_value={"mm": SAMPLE_KERNEL_LINES})):
-            added = await _refresh_kernel(conn)
+            added, changed_topics = await _refresh_kernel(conn)
 
         assert len(added) == 1
+        assert changed_topics
         assert count_activities(conn) == 1
         conn.close()
 
@@ -60,10 +62,12 @@ class TestRefreshAll:
         with patch("src.api.refresh.fetch_all_lore_messages",
                     AsyncMock(return_value={"mm": SAMPLE_LORE_MSGS})), \
              patch("src.api.refresh.fetch_all_kernel_logs",
-                    AsyncMock(return_value={"cxl": SAMPLE_KERNEL_LINES})):
+                    AsyncMock(return_value={"cxl": SAMPLE_KERNEL_LINES})), \
+             patch("src.api.refresh.notify.send_topic_notifications", AsyncMock()) as mock_topic_notify:
             count = await refresh_all(db_path)
 
         assert count == 2
+        assert mock_topic_notify.await_count == 1
         conn = connect(db_path)
         init_db(conn)
         assert count_activities(conn) == 2
@@ -75,7 +79,8 @@ class TestRefreshAll:
         with patch("src.api.refresh.fetch_all_lore_messages",
                     AsyncMock(side_effect=RuntimeError("network"))), \
              patch("src.api.refresh.fetch_all_kernel_logs",
-                    AsyncMock(return_value={"mm": SAMPLE_KERNEL_LINES})):
+                    AsyncMock(return_value={"mm": SAMPLE_KERNEL_LINES})), \
+             patch("src.api.refresh.notify.send_topic_notifications", AsyncMock()):
             count = await refresh_all(db_path)
 
         assert count == 1

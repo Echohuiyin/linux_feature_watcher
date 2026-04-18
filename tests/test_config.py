@@ -6,7 +6,7 @@ import os
 
 def _reload_config(monkeypatch, **env):
     for k in list(os.environ):
-        if k in ("TRACKER_DB_PATH", "REFRESH_INTERVAL_MINUTES"):
+        if k in ("TRACKER_DB_PATH", "REFRESH_INTERVAL_MINUTES", "KERNEL_GIT_MIRRORS"):
             monkeypatch.delenv(k, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -45,3 +45,19 @@ def test_refresh_interval_invalid_uses_default(monkeypatch):
 def test_refresh_interval_minimum_one(monkeypatch):
     cfg = _reload_config(monkeypatch, REFRESH_INTERVAL_MINUTES="0")
     assert cfg.REFRESH_INTERVAL_MINUTES == 1
+
+
+def test_kernel_git_mirrors_default_empty(monkeypatch):
+    cfg = _reload_config(monkeypatch)
+    assert cfg.KERNEL_GIT_MIRRORS == []
+
+
+def test_kernel_git_mirrors_comma_separated(monkeypatch):
+    cfg = _reload_config(
+        monkeypatch,
+        KERNEL_GIT_MIRRORS=" https://a.example/linux.git , https://b.example/linux.git ",
+    )
+    assert cfg.KERNEL_GIT_MIRRORS == [
+        "https://a.example/linux.git",
+        "https://b.example/linux.git",
+    ]

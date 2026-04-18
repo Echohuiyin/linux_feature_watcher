@@ -8,14 +8,17 @@ import asyncio
 import os
 import logging
 
+from src.config import KERNEL_GIT_MIRRORS as _CONFIG_KERNEL_MIRRORS
+
 logger = logging.getLogger(__name__)
 
-KERNEL_MIRRORS = [
+_DEFAULT_KERNEL_MIRRORS = [
     "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
     "https://github.com/torvalds/linux.git",
     "git://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
     "https://mirrors.edge.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
 ]
+KERNEL_MIRRORS = _CONFIG_KERNEL_MIRRORS if _CONFIG_KERNEL_MIRRORS else _DEFAULT_KERNEL_MIRRORS
 
 SUBSYSTEM_PATHS = {
     "mm": "mm/",
@@ -49,8 +52,14 @@ async def _run_git(
 
 
 async def _clone_or_fetch(local_path: str, depth: int):
-    """Clone or fetch, trying each mirror with retries."""
+    """Clone or fetch, trying each mirror with retries.
+
+    If a local bare repo already exists but every fetch fails (network, shallow
+    quirks), we keep using the existing clone so ``git log`` still returns data.
+    Previously this raised and skipped all kernel/git activities.
+    """
     if os.path.exists(local_path):
+        last_err: str | None = None
         for attempt in range(MAX_RETRIES):
             try:
                 await _run_git(
@@ -58,10 +67,21 @@ async def _clone_or_fetch(local_path: str, depth: int):
                     cwd=local_path,
                 )
                 return
-            except RuntimeError:
+            except RuntimeError as e:
+                last_err = str(e)
                 if attempt < MAX_RETRIES - 1:
                     await asyncio.sleep(2)
-        raise RuntimeError("All fetch retries exhausted")
+        try:
+            await _run_git(["git", "fetch", "origin"], cwd=local_path)
+            return
+        except RuntimeError as e:
+            last_err = str(e)
+        logger.warning(
+            "git fetch failed for %s; using existing clone (may be stale): %s",
+            local_path,
+            last_err or "unknown",
+        )
+        return
 
     os.makedirs(os.path.dirname(local_path), exist_ok=True)
     last_err = None
